@@ -21,9 +21,11 @@ export type SmartfloCredentials = { email: string; password: string } | { token:
 
 type Rec = Record<string, unknown>;
 /**
- * Rate limiting. Smartflo answers 429 when asked too often. A 429 is waited out (its Retry-After, else 30 s, 60 s, 120 s) up to three
- * times, but only by calls that pass a `deadline` (the background sync) and only while the wait fits before it: a click-to-call is never
- * held up. Once a 429 could not be waited out, this instance asks Smartflo nothing more until the pause ends (`smartfloPausedUntil`).
+ * Rate limiting, for the background sync ONLY (requests made with `background: true`: the call-records pages). Smartflo answers 429
+ * when asked too often. A sync request waits a 429 out (its Retry-After, else 30 s, 60 s, 120 s) up to three times while the wait fits
+ * before its `deadline`; when it cannot, the sync pauses until then (`smartfloPausedUntil`) and asks nothing more meanwhile.
+ * Everything else (click-to-call, live calls, agents, the connection test) is never blocked by that pause, never waits, and a 429 on
+ * it does not start one: it simply fails with a "try again" message.
  */
 const BACKOFF_MS = [30_000, 60_000, 120_000];
 const pause = globalThis as unknown as { __sfPausedUntil?: number };
@@ -165,8 +167,16 @@ export class LiveSmartflo implements SmartfloProvider {
     if (hit && hit.bearer !== this.bearer) await storeAuth(this.cacheKey, { ...hit, bearer: this.bearer });
   }
 
-  private async request<T>(path: string, init: RequestInit & { query?: Rec; deadline?: number } = {}): Promise<T> {
-    const { deadline, ...rest } = init;
+  private async request<T>(path: string, init: RequestInit & { query?: Rec; deadline?: number; background?: boolean } = {}): Promise<T> {
+    const { deadline, background, ...rest } = init;
+    if (!background) {
+      try {
+        return await this.requestOnce<T>(path, rest);
+      } catch (e) {
+        if (e instanceof RateLimited) throw new SmartfloError("Smartflo is busy right now (too many requests). Try again in a minute.", 429);
+        throw e;
+      }
+    }
     for (let retry = 0; ; retry++) {
       const paused = smartfloPausedUntil();
       if (paused) throw new SmartfloRateLimitError(new Date(paused));
@@ -276,6 +286,7 @@ export class LiveSmartflo implements SmartfloProvider {
       const res = await this.request<{ results?: Rec[] }>("/v1/call/records", {
         query: { from_date: istStamp(from), to_date: istStamp(to), page, limit },
         deadline: opts.deadline,
+        background: true,
       });
       const rows = res.results ?? [];
       for (const r of rows) {

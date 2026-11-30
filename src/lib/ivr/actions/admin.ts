@@ -15,6 +15,7 @@ import { normalizePhone } from "@/lib/ivr/phone";
 import { providerFromCredentials } from "@/lib/ivr/smartflo";
 import type { SmartfloCredentials } from "@/lib/ivr/smartflo/live";
 import { saveAutoSyncConfig, saveMembershipLines } from "@/lib/ivr/settings";
+import { catchUpDays } from "@/lib/ivr/smartflo/progress";
 import { linkSmartfloAgentForUser, removeUnlinkedAgents, runSync, syncAgents } from "@/lib/ivr/smartflo/sync";
 import type { ActionResult } from "./leads";
 
@@ -162,10 +163,14 @@ export async function syncNow(hours: number): Promise<ActionResult> {
   try {
     const me = await assertSuperAdmin();
     const h = Math.min(Math.max(Math.round(hours) || 48, 1), 24 * 90);
-    const r = await runSync({ hours: h });
+    // A short first run so the button answers quickly; the 5-minute sync carries on from where it stops.
+    const r = await runSync({ hours: h, budgetMs: 75_000 });
     await audit(me.id, "smartflo.sync", undefined, { hours: h, ok: r.ok });
     for (const p of ["/ivr/admin/integrations", "/ivr/admin", "/ivr", "/ivr/admin/members"]) revalidatePath(p);
     if (!r.ok) return { ok: false, error: r.error };
+    if (r.alreadyRunning) {
+      return { ok: true, message: `A sync is already running. It goes back ${h >= 48 ? `${Math.round(h / 24)} days` : `${h} hours`} next and carries on every 5 minutes; the bottom-right note shows how far it has got.` };
+    }
     const { fetched, upserted, newLeads, skipped } = r.calls;
     const why =
       fetched === 0
@@ -175,11 +180,19 @@ export async function syncNow(hours: number): Promise<ActionResult> {
           : "";
     return {
       ok: true,
-      message: `Fetched ${fetched} calls: kept ${upserted} for Membership (${newLeads} new members), ignored ${skipped} that belong to other departments. ${r.agents.mapped} of ${r.agents.agents} agents are mapped.${why}${r.complete ? "" : " The period was too long to fetch in one go; the automatic sync fills in the rest."}`,
+      message: `Fetched ${fetched} calls: kept ${upserted} for Membership (${newLeads} new members), ignored ${skipped} that belong to other departments. ${r.agents.mapped} of ${r.agents.agents} agents are mapped.${why}${r.complete ? "" : ` ${backfillProgress(r.behindUntil, r.catchUpFrom)} The sync carries on every 5 minutes until it is done; the bottom-right note shows how far it has got.`}`,
     };
   } catch (e) {
     return fail(e);
   }
+}
+
+/** "Backfilling: up to 15 Nov (day 11 of 26)." */
+function backfillProgress(until?: string, since?: string): string {
+  if (!until) return "Still fetching older calls.";
+  const day = (iso: string) => new Date(iso).toLocaleDateString("en-IN", { day: "numeric", month: "short", timeZone: "Asia/Kolkata" });
+  const p = catchUpDays(until, since);
+  return `Backfilling: up to ${day(until)}${p ? ` (day ${p.day} of ${p.of})` : ""}.`;
 }
 
 /** The phone lines (DIDs) that belong to Membership. One per line or comma separated. */

@@ -4,11 +4,12 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { RefreshCw } from "lucide-react";
 import { cx as clsx } from "@/lib/ivr/cx";
+import { catchUpDays } from "@/lib/ivr/smartflo/progress";
 
 type Tick =
-  | { ran: true; ok: true; fetched: number; upserted: number; newLeads: number; lastSyncAt: string; behindUntil?: string }
+  | { ran: true; ok: true; fetched: number; upserted: number; newLeads: number; lastSyncAt: string; behindUntil?: string; catchUpFrom?: string }
   | { ran: true; ok: false; error: string; lastSyncAt: string | null; retryAt?: string }
-  | { ran: false; reason: string; lastSyncAt: string | null; retryAt?: string };
+  | { ran: false; reason: string; lastSyncAt: string | null; retryAt?: string; progress?: { behindUntil: string; catchUpFrom: string } | null };
 
 const BEAT_MS = 60_000;
 const SLOW_MS = 10 * 60_000;
@@ -16,6 +17,13 @@ const SLOW_MS = 10 * 60_000;
 const WATCH_MS = 5_000;
 /** The same outside working hours (few calls end then), or while the last ask failed. */
 const WATCH_SLOW_MS = 30_000;
+
+/** "Backfilling: up to 15 Nov (day 11 of 26)". */
+function progressLabel(until: string, since: string | null, now: number): string {
+  const day = new Date(until).toLocaleDateString("en-IN", { day: "numeric", month: "short", timeZone: "Asia/Kolkata" });
+  const p = catchUpDays(until, since, now);
+  return `Backfilling: up to ${day}${p ? ` (day ${p.day} of ${p.of})` : ""}`;
+}
 
 function ago(iso: string | null, now: number): string {
   if (!iso) return "not yet";
@@ -41,6 +49,7 @@ export function AutoSync({ initialLastSyncAt, scope = "own" }: { initialLastSync
   const [state, setState] = useState<"idle" | "busy" | "error" | "off">("idle");
   /** While a long gap is being caught up: the time the calls are fetched up to so far. */
   const [behind, setBehind] = useState<string | null>(null);
+  const [behindSince, setBehindSince] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   /** Smartflo has rate-limited the sync: it starts again by itself at this time. */
   const [pausedTo, setPausedTo] = useState<string | null>(null);
@@ -70,6 +79,7 @@ export function AutoSync({ initialLastSyncAt, scope = "own" }: { initialLastSync
           setError(null);
           setPausedTo(null);
           setBehind(t.behindUntil ?? null);
+          setBehindSince(t.catchUpFrom ?? null);
           if (t.upserted > 0) {
             router.refresh();
             seenChange.current = undefined; // that refresh shows everything; take the next answer as the new baseline
@@ -83,6 +93,11 @@ export function AutoSync({ initialLastSyncAt, scope = "own" }: { initialLastSync
           setPausedTo(t.retryAt ?? null);
           next = SLOW_MS;
         } else {
+          // Another run (the 5-minute cron) is doing the work: show how far it has got. No `progress` key = no news, keep what is shown.
+          if (t.progress !== undefined) {
+            setBehind(t.progress?.behindUntil ?? null);
+            setBehindSince(t.progress?.catchUpFrom ?? null);
+          }
           setState(t.reason === "after_hours" || t.reason === "disabled" ? "off" : "idle");
           quiet.current = t.reason === "after_hours" || t.reason === "disabled";
           if (t.reason === "after_hours" || t.reason === "disabled" || t.reason === "not_connected") next = SLOW_MS;
@@ -168,7 +183,7 @@ export function AutoSync({ initialLastSyncAt, scope = "own" }: { initialLastSync
       : state === "busy"
         ? "Syncing calls…"
         : behind
-          ? `Catching up calls: up to ${new Date(behind).toLocaleString("en-IN", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "Asia/Kolkata" })}`
+          ? progressLabel(behind, behindSince, now)
           : `Calls synced ${ago(last, now)}${state === "off" ? " (auto-sync paused)" : ""}`;
 
   return (

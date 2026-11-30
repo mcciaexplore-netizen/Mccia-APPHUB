@@ -275,54 +275,71 @@ export async function probeDay(day: string): Promise<{ day: string; pieces: Prob
 }
 
 /**
- * Scheduled reconcile. Re-pulls the last `hours` so webhooks that never arrived are repaired, in 2-hour pieces with a pause between
- * them, stopping when its time is up or Smartflo rate-limits it (the incremental sync fills anything left).
+ * Sync now, Backfill and the daily reconcile. None of them fetches on its own any more: each moves the sync's start point back to
+ * `hours` ago (rewindTo, never forward: the earliest rewind wins) and then starts ONE incremental run under the shared sync lock. That
+ * run, and the 5-minute runs after it, walk forward from there in 2-hour pieces, saving their place after each piece, so a long backfill
+ * finishes over several runs instead of being cut off, and it can never run alongside another sync. When a sync already holds the lock
+ * this run is skipped; the running one (or the next) picks the rewind up.
  * The agent list is NOT fetched here once Membership agents are linked: it rarely changes and it is a whole-account request.
  */
-export async function runSync(opts: { hours?: number; budgetMs?: number } = {}) {
+export async function runSync(opts: { hours?: number; budgetMs?: number } = {}): Promise<SyncRunResult> {
   const hours = opts.hours ?? 48;
-  const startedAt = Date.now();
-  const deadline = startedAt + (opts.budgetMs ?? 250_000);
   const org = await ensureOrgIntegration();
   const paused = pausedUntil(org?.meta);
-  if (paused) return { ok: false as const, error: `Smartflo rate limit: paused until ${paused.toISOString()}` };
+  if (paused) return { ok: false, error: `Smartflo rate limit: paused until ${paused.toISOString()}` };
+  if (!org) return { ok: false, error: "Smartflo is not connected yet." };
   try {
     const linked = await db.select({ id: smartfloAgents.id }).from(smartfloAgents).where(isNotNull(smartfloAgents.mappedUserId)).limit(1);
     const agents = linked.length
       ? await currentAgentCounts()
       : await syncAgents();
-    const end = startedAt + 3600_000;
-    const calls = { fetched: 0, upserted: 0, newLeads: 0, skipped: 0 };
-    let from = startedAt - hours * 3600_000;
-    let complete = true;
-    while (from < end) {
-      if (Date.now() > deadline - 45_000) {
-        complete = false;
-        break;
-      }
-      const to = Math.min(end, from + MAX_WINDOW_MS);
-      const r = await syncCalls({ from: new Date(from), to: new Date(to) }, { deadline });
-      logPiece("reconcile", from, to, r.fetched, r.upserted, r.skipped);
-      calls.fetched += r.fetched;
-      calls.upserted += r.upserted;
-      calls.newLeads += r.newLeads;
-      calls.skipped += r.skipped;
-      from = to;
-      if (from < end) await sleep(CHUNK_PAUSE_MS);
+    const target = new Date(Date.now() - hours * 3600_000).toISOString();
+    await db
+      .update(integrations)
+      .set({
+        meta: sql`${integrations.meta} || jsonb_build_object('rewindTo', to_jsonb(least(coalesce((${integrations.meta}->>'rewindTo')::timestamptz, ${target}::timestamptz), ${target}::timestamptz)))`,
+      })
+      .where(eq(integrations.id, org.id));
+    console.log(`[ivr sync] rewind to ${target} (${hours} h) requested`);
+
+    const t = await runIncrementalSync({ force: true, budgetMs: opts.budgetMs });
+    const none = { fetched: 0, upserted: 0, newLeads: 0, skipped: 0 };
+    if (!t.ran) {
+      if (t.reason === "busy") return { ok: true, agents, calls: none, complete: false, alreadyRunning: true };
+      if (t.reason === "rate_limited") return { ok: false, error: `Smartflo rate limit: paused until ${t.retryAt}` };
+      return { ok: false, error: t.reason === "not_connected" ? "Smartflo is not connected yet." : `Sync did not run (${t.reason}).` };
     }
-    await touchOrg({ lastSyncAt: new Date(), lastError: null, status: "connected" });
-    return { ok: true as const, agents, calls, complete };
+    if (!t.ok) return { ok: false, error: t.error };
+    return {
+      ok: true,
+      agents,
+      calls: { fetched: t.fetched, upserted: t.upserted, newLeads: t.newLeads, skipped: t.skipped },
+      complete: !t.behindUntil,
+      behindUntil: t.behindUntil,
+      catchUpFrom: t.catchUpFrom,
+    };
   } catch (e) {
     console.error(`[ivr sync] reconcile failed: ${e instanceof Error ? e.message : String(e)}`);
-    if (e instanceof SmartfloRateLimitError && org) {
-      await saveRateLimit(org.id, e);
-      return { ok: false as const, error: e.message };
-    }
     const message = e instanceof Error ? e.message : "Sync failed";
     await touchOrg({ lastError: message, status: "error" });
-    return { ok: false as const, error: message };
+    return { ok: false, error: message };
   }
 }
+
+export type SyncRunResult =
+  | {
+      ok: true;
+      agents: { agents: number; mapped: number };
+      calls: { fetched: number; upserted: number; newLeads: number; skipped: number };
+      /** False while the sync is still working through older calls (it continues every 5 minutes). */
+      complete: boolean;
+      /** Calls are fetched up to here so far, and the catch-up began here. */
+      behindUntil?: string;
+      catchUpFrom?: string;
+      /** Another sync held the lock; it (or the next run) takes the backfill over. */
+      alreadyRunning?: boolean;
+    }
+  | { ok: false; error: string };
 
 // ---- Automatic incremental sync ------------------------------------------------------------------------------------------
 // Each run asks Smartflo for calls since the last saved cursor (minus an overlap, because a call shows up in the records after it ends
@@ -341,9 +358,26 @@ const LOCK_MS = 6 * 60_000;
 const MAX_WINDOW_MS = 2 * 3600_000;
 
 export type TickResult =
-  | { ran: true; ok: true; fetched: number; upserted: number; newLeads: number; lastSyncAt: string; behindUntil?: string }
+  | {
+      ran: true;
+      ok: true;
+      fetched: number;
+      upserted: number;
+      newLeads: number;
+      skipped: number;
+      lastSyncAt: string;
+      /** Still catching up: calls are fetched up to here so far, and the catch-up (a backfill or a long gap) began at catchUpFrom. */
+      behindUntil?: string;
+      catchUpFrom?: string;
+    }
   | { ran: true; ok: false; error: string; lastSyncAt: string | null; retryAt?: string }
-  | { ran: false; reason: "disabled" | "after_hours" | "fresh" | "busy" | "not_connected"; lastSyncAt: string | null }
+  | {
+      ran: false;
+      reason: "disabled" | "after_hours" | "fresh" | "busy" | "not_connected";
+      lastSyncAt: string | null;
+      /** Read from the row (absent on the no-database fast path): the catch-up another run is working through, or null when none. */
+      progress?: { behindUntil: string; catchUpFrom: string } | null;
+    }
   | { ran: false; reason: "rate_limited"; retryAt: string; lastSyncAt: string | null };
 
 // Calls already handled by this server instance, so the overlap window is not re-processed every run. Calls that belong to
@@ -370,7 +404,7 @@ const istHour = (d: Date) => new Date(d.getTime() + 5.5 * 3600_000).getUTCHours(
  * syncing, while Smartflo has rate-limited us, or outside working hours. `force` skips the gap and working-hours checks, never the
  * rate-limit pause.
  */
-export async function runIncrementalSync(opts: { force?: boolean } = {}): Promise<TickResult> {
+export async function runIncrementalSync(opts: { force?: boolean; budgetMs?: number } = {}): Promise<TickResult> {
   // No database round trip at all when this instance has just run (the common case with many tabs open).
   if (!opts.force && seen.__lastTickAt && Date.now() - seen.__lastTickAt < (seen.__gapMs ?? 300_000)) {
     return { ran: false, reason: "fresh", lastSyncAt: seen.__lastSyncAt ?? null };
@@ -406,14 +440,26 @@ export async function runIncrementalSync(opts: { force?: boolean } = {}): Promis
         gap,
       ),
     )
-    .returning({ id: integrations.id });
+    .returning({ id: integrations.id, meta: integrations.meta });
   if (!claimed.length) {
     const fresh = opts.force ? "busy" : "fresh";
-    return { ran: false, reason: fresh, lastSyncAt };
+    const m = (org.meta ?? {}) as Record<string, unknown>;
+    const progress =
+      typeof m.catchUpFrom === "string" && typeof m.syncCursor === "string" ? { behindUntil: m.syncCursor, catchUpFrom: m.catchUpFrom } : null;
+    return { ran: false, reason: fresh, lastSyncAt, progress };
   }
   seen.__lastTickAt = Date.now();
-  const deadline = startedAt.getTime() + RUN_BUDGET_MS;
+  const deadline = startedAt.getTime() + Math.min(opts.budgetMs ?? RUN_BUDGET_MS, RUN_BUDGET_MS);
+  // The row as it was when the lock was taken: a rewind (Sync now / Backfill / the daily reconcile) saved just before counts.
+  const meta = (claimed[0].meta ?? {}) as Record<string, unknown>;
+  const parseTime = (v: unknown) => {
+    const t = typeof v === "string" ? Date.parse(v) : NaN;
+    return Number.isNaN(t) ? null : t;
+  };
+  const rewindRaw = typeof meta.rewindTo === "string" ? meta.rewindTo : null;
+  const rewindTo = parseTime(rewindRaw);
 
+  // `consumed` is the rewind this run took over: it is removed only if nobody asked for another one meanwhile.
   const saveProgress = (cursor: Date, extra: Record<string, unknown>) => {
     const done = new Date();
     seen.__lastSyncAt = done.toISOString();
@@ -424,19 +470,23 @@ export async function runIncrementalSync(opts: { force?: boolean } = {}): Promis
         lastError: null,
         status: "connected",
         updatedAt: done,
-        meta: sql`${integrations.meta} || ${JSON.stringify({ syncCursor: cursor.toISOString(), rateLimitedUntil: null, ...extra })}::jsonb`,
+        meta: sql`(${integrations.meta} || ${JSON.stringify({ syncCursor: cursor.toISOString(), rateLimitedUntil: null, ...extra })}::jsonb) - (case when ${integrations.meta}->>'rewindTo' = ${rewindRaw}::text then 'rewindTo' else '' end)`,
       })
       .where(eq(integrations.id, org.id));
   };
 
-  const totals = { fetched: 0, upserted: 0, newLeads: 0 };
+  const totals = { fetched: 0, upserted: 0, newLeads: 0, skipped: 0 };
   let saved = false;
   try {
     const sf = await getSmartflo();
-    const cursor = typeof org.meta?.syncCursor === "string" ? new Date(org.meta.syncCursor) : null;
-    const base = cursor && !Number.isNaN(cursor.getTime()) ? cursor.getTime() - OVERLAP_MS : startedAt.getTime() - FIRST_RUN_HOURS * 3600_000;
+    const cursor = parseTime(meta.syncCursor);
+    let base = cursor !== null ? cursor - OVERLAP_MS : startedAt.getTime() - FIRST_RUN_HOURS * 3600_000;
+    if (rewindTo !== null && rewindTo < base) base = rewindTo;
     let from = Math.max(base, startedAt.getTime() - 90 * 24 * 3600_000);
     const latest = startedAt.getTime() + 3600_000;
+    // Where this catch-up began, for "day 11 of 26": kept across runs, earlier when a rewind reaches further back.
+    const knownStart = parseTime(meta.catchUpFrom);
+    const catchUpFrom = latest - from > MAX_WINDOW_MS ? Math.min(knownStart ?? from, from) : knownStart;
     let behind = true;
     for (let piece = 0; ; piece++) {
       // Each piece needs time for a few pages; stop early rather than be cut off mid-piece.
@@ -449,9 +499,12 @@ export async function runIncrementalSync(opts: { force?: boolean } = {}): Promis
       totals.fetched += list.length;
       totals.upserted += res.upserted;
       totals.newLeads += res.newLeads;
+      totals.skipped += res.skipped;
       behind = to < latest;
       // The cursor is where the next piece starts: the piece's end, or the start of this run once caught up (the overlap re-reads it).
-      await saveProgress(behind ? new Date(to) : startedAt, {});
+      await saveProgress(behind ? new Date(to) : startedAt, {
+        catchUpFrom: behind && catchUpFrom !== null ? new Date(catchUpFrom).toISOString() : null,
+      });
       console.log(`[ivr sync] cursor now ${(behind ? new Date(to) : startedAt).toISOString()}${behind ? " (still catching up)" : " (caught up)"}`);
       saved = true;
       if (!behind) break;
@@ -467,7 +520,9 @@ export async function runIncrementalSync(opts: { force?: boolean } = {}): Promis
       ok: true,
       ...totals,
       lastSyncAt: done.toISOString(),
-      ...(behind ? { behindUntil: new Date(from).toISOString() } : {}),
+      ...(behind
+        ? { behindUntil: new Date(from).toISOString(), ...(catchUpFrom !== null ? { catchUpFrom: new Date(catchUpFrom).toISOString() } : {}) }
+        : {}),
     };
   } catch (e) {
     // Pieces already done stay saved; the next run starts after the last one.
