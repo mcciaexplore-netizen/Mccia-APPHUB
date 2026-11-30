@@ -5,7 +5,7 @@ import { runIncrementalSync } from "@/lib/ivr/smartflo/sync";
 // Never run at build time: every request reads the database (and who is asking).
 export const dynamic = "force-dynamic";
 
-export const maxDuration = 60;
+export const maxDuration = 120;
 
 // Called by the heartbeat in every open IVR-CRM tab (and by the "Sync now" chip). Anyone holding an IVR-CRM role may trigger it: it is throttled
 // and single-flight on the server, so many tabs cost one Smartflo request per minute in total.

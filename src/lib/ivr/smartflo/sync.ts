@@ -214,9 +214,16 @@ export async function runSync(opts: { hours?: number } = {}) {
 const OVERLAP_MS = 45 * 60_000;
 const FIRST_RUN_HOURS = 48;
 const LOCK_MS = 4 * 60_000;
+/**
+ * The most one run asks Smartflo for. The account is shared with other departments, so a long gap (a weekend, a week nobody opened the
+ * CRM) is thousands of calls: asked for in one go it ran past the function's time limit, was killed before it could save, and the next
+ * run asked for the same, growing, window again, so syncing stopped for good. Now a run takes at most this much and moves the cursor
+ * to its end, and the following runs catch up piece by piece.
+ */
+const MAX_WINDOW_MS = 12 * 3600_000;
 
 export type TickResult =
-  | { ran: true; ok: true; fetched: number; upserted: number; newLeads: number; lastSyncAt: string }
+  | { ran: true; ok: true; fetched: number; upserted: number; newLeads: number; lastSyncAt: string; behindUntil?: string }
   | { ran: true; ok: false; error: string; lastSyncAt: string | null }
   | { ran: false; reason: "disabled" | "after_hours" | "fresh" | "busy" | "not_connected"; lastSyncAt: string | null };
 
@@ -289,7 +296,9 @@ export async function runIncrementalSync(opts: { force?: boolean } = {}): Promis
     const cursor = typeof org.meta?.syncCursor === "string" ? new Date(org.meta.syncCursor) : null;
     const base = cursor && !Number.isNaN(cursor.getTime()) ? cursor.getTime() - OVERLAP_MS : startedAt.getTime() - FIRST_RUN_HOURS * 3600_000;
     const from = new Date(Math.max(base, startedAt.getTime() - 90 * 24 * 3600_000));
-    const to = new Date(startedAt.getTime() + 3600_000);
+    const latest = new Date(startedAt.getTime() + 3600_000);
+    const to = new Date(Math.min(latest.getTime(), from.getTime() + MAX_WINDOW_MS));
+    const behind = to.getTime() < latest.getTime();
     const list = await (await getSmartflo()).listCalls({ from, to });
     const changed = onlyChanged(list);
     const res = await ingestCalls(changed, "sync");
@@ -304,13 +313,21 @@ export async function runIncrementalSync(opts: { force?: boolean } = {}): Promis
         updatedAt: done,
         meta: sql`${integrations.meta} || ${JSON.stringify({
           syncLockUntil: null,
-          syncCursor: startedAt.toISOString(),
-          lastTick: { at: done.toISOString(), fetched: list.length, upserted: res.upserted, newLeads: res.newLeads, ms: done.getTime() - startedAt.getTime() },
+          syncCursor: (behind ? to : startedAt).toISOString(),
+          lastTick: { at: done.toISOString(), fetched: list.length, upserted: res.upserted, newLeads: res.newLeads, ms: done.getTime() - startedAt.getTime(), behind },
         })}::jsonb`,
       })
       .where(eq(integrations.id, org.id));
     seen.__lastSyncAt = done.toISOString();
-    return { ran: true, ok: true, fetched: list.length, upserted: res.upserted, newLeads: res.newLeads, lastSyncAt: done.toISOString() };
+    return {
+      ran: true,
+      ok: true,
+      fetched: list.length,
+      upserted: res.upserted,
+      newLeads: res.newLeads,
+      lastSyncAt: done.toISOString(),
+      ...(behind ? { behindUntil: to.toISOString() } : {}),
+    };
   } catch (e) {
     const message = e instanceof Error ? e.message : "Sync failed";
     // The cursor is not advanced, so the next run covers the same window again.

@@ -6,7 +6,7 @@ import { RefreshCw } from "lucide-react";
 import { cx as clsx } from "@/lib/ivr/cx";
 
 type Tick =
-  | { ran: true; ok: true; fetched: number; upserted: number; newLeads: number; lastSyncAt: string }
+  | { ran: true; ok: true; fetched: number; upserted: number; newLeads: number; lastSyncAt: string; behindUntil?: string }
   | { ran: true; ok: false; error: string; lastSyncAt: string | null }
   | { ran: false; reason: string; lastSyncAt: string | null };
 
@@ -39,6 +39,9 @@ export function AutoSync({ initialLastSyncAt, scope = "own" }: { initialLastSync
   const router = useRouter();
   const [last, setLast] = useState<string | null>(initialLastSyncAt);
   const [state, setState] = useState<"idle" | "busy" | "error" | "off">("idle");
+  /** While a long gap is being caught up: the time the calls are fetched up to so far. */
+  const [behind, setBehind] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const busy = useRef(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -62,12 +65,15 @@ export function AutoSync({ initialLastSyncAt, scope = "own" }: { initialLastSync
         if (t.lastSyncAt) setLast(t.lastSyncAt);
         if (t.ran && t.ok) {
           setState("idle");
+          setError(null);
+          setBehind(t.behindUntil ?? null);
           if (t.upserted > 0) {
             router.refresh();
             seenChange.current = undefined; // that refresh shows everything; take the next answer as the new baseline
           }
         } else if (t.ran) {
           setState("error");
+          setError(t.error);
         } else {
           setState(t.reason === "after_hours" || t.reason === "disabled" ? "off" : "idle");
           quiet.current = t.reason === "after_hours" || t.reason === "disabled";
@@ -147,13 +153,19 @@ export function AutoSync({ initialLastSyncAt, scope = "own" }: { initialLastSync
   }, [router, scope]);
 
   const label =
-    state === "error" ? "Sync problem, retrying" : state === "busy" ? "Syncing calls…" : `Calls synced ${ago(last, now)}${state === "off" ? " (auto-sync paused)" : ""}`;
+    state === "error"
+      ? "Sync problem, retrying"
+      : state === "busy"
+        ? "Syncing calls…"
+        : behind
+          ? `Catching up calls: up to ${new Date(behind).toLocaleString("en-IN", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "Asia/Kolkata" })}`
+          : `Calls synced ${ago(last, now)}${state === "off" ? " (auto-sync paused)" : ""}`;
 
   return (
     <button
       type="button"
       onClick={() => void tick(true)}
-      title="Fetch the latest calls from Smartflo now"
+      title={error ? `Last sync failed: ${error}. Click to try again.` : "Fetch the latest calls from Smartflo now"}
       className={clsx(
         "fixed right-3 bottom-3 z-30 flex items-center gap-1.5 rounded-full border border-line bg-white px-3 py-1.5 text-[12px] text-muted shadow-sm hover:text-ink",
         state === "error" && "border-red-300 text-red-700",

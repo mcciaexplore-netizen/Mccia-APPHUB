@@ -19,6 +19,20 @@ import {
 export type SmartfloCredentials = { email: string; password: string } | { token: string };
 
 type Rec = Record<string, unknown>;
+/** How long one Smartflo request may take. A request that hangs would otherwise hold the sync until the platform kills it, with no error saved. */
+const REQUEST_TIMEOUT_MS = 25_000;
+
+async function sfFetch(url: string | URL, init: RequestInit): Promise<Response> {
+  try {
+    return await fetch(url, { ...init, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+  } catch (e) {
+    if (e instanceof Error && (e.name === "TimeoutError" || e.name === "AbortError")) {
+      throw new SmartfloError(`Smartflo did not answer within ${REQUEST_TIMEOUT_MS / 1000} s`);
+    }
+    throw e;
+  }
+}
+
 type Auth = { token: string; exp: number; bearer: boolean };
 const tokenCache = new Map<string, Auth>();
 
@@ -83,7 +97,7 @@ export class LiveSmartflo implements SmartfloProvider {
         return hit.token;
       }
     }
-    const res = await fetch(`${env.smartfloBase}/v1/auth/login`, {
+    const res = await sfFetch(`${env.smartfloBase}/v1/auth/login`, {
       method: "POST",
       headers: { "content-type": "application/json", accept: "application/json" },
       body: JSON.stringify({ email: this.creds.email, password: this.creds.password }),
@@ -121,7 +135,7 @@ export class LiveSmartflo implements SmartfloProvider {
     }
     const attempt = async (force: boolean) => {
       const token = await this.token(force);
-      return fetch(url, {
+      return sfFetch(url, {
         ...init,
         headers: {
           accept: "application/json",
