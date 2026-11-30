@@ -2,14 +2,12 @@
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
 import { ChevronDown, KeyRound, LogOut, Moon, Sun, UserRound } from "lucide-react";
 import { logout } from "@/actions/auth";
 import { Avatar } from "@/components/Avatar";
 import { setHubThemePref, useHubTheme } from "@/components/HubTheme";
 import { ProfileDialog } from "@/components/ProfileDialog";
 import { roleLabel } from "@/lib/format";
-import { hubDarkAllowed } from "@/lib/hub-theme-rules";
 
 const item = "flex w-full items-center gap-2 rounded-sm px-3 py-2 text-sm text-muted transition-colors hover:bg-blue-tint hover:text-primary";
 
@@ -25,9 +23,7 @@ export function UserMenu({ name, email, role, avatarUrl }: { name: string; email
   const [saved, setSaved] = useState<{ from: string | null; url: string | null } | null>(null);
   const photo = saved && saved.from === avatarUrl ? saved.url : avatarUrl;
   const ref = useRef<HTMLDivElement>(null);
-  const pathname = usePathname();
   const { dark } = useHubTheme();
-  const themeAllowed = hubDarkAllowed(pathname);
 
   useEffect(() => {
     const down = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
@@ -61,16 +57,13 @@ export function UserMenu({ name, email, role, avatarUrl }: { name: string; email
           <div className="border-t border-line pt-1">
             <button role="menuitem" className={item} onClick={edit}><UserRound size={15} /> Edit Profile</button>
             <div className="flex items-center gap-2 rounded-sm px-3 py-2 text-sm text-muted">
-              {dark && themeAllowed ? <Moon size={15} /> : <Sun size={15} />}
-              <span className="min-w-0 flex-1">
-                Dark mode
-                {!themeAllowed && <span className="block text-xs text-subtle">Not available on this page</span>}
-              </span>
-              <button type="button" role="switch" aria-checked={dark && themeAllowed} aria-label="Dark mode" disabled={!themeAllowed}
+              {dark ? <Moon size={15} /> : <Sun size={15} />}
+              <span className="min-w-0 flex-1">Dark mode</span>
+              <button type="button" role="switch" aria-checked={dark} aria-label="Dark mode"
                 onClick={() => setHubThemePref(dark ? "light" : "dark")}
-                className={`relative h-6 w-11 shrink-0 rounded-full border transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${dark && themeAllowed ? "border-primary bg-primary" : "border-line bg-alt"}`}>
-                <span className={`absolute top-0.5 grid h-5 w-5 place-items-center rounded-full text-primary shadow transition-transform ${dark && themeAllowed ? "translate-x-[1.3rem] bg-[#ffffff]" : "translate-x-0.5 bg-(--c-white)"}`}>
-                  {dark && themeAllowed ? <Moon size={11} /> : <Sun size={11} />}
+                className={`relative h-6 w-11 shrink-0 rounded-full border transition-colors ${dark ? "border-primary bg-primary" : "border-line bg-alt"}`}>
+                <span className={`absolute top-0.5 grid h-5 w-5 place-items-center rounded-full text-primary shadow transition-transform ${dark ? "translate-x-[1.3rem] bg-[#ffffff]" : "translate-x-0.5 bg-(--c-white)"}`}>
+                  {dark ? <Moon size={11} /> : <Sun size={11} />}
                 </span>
               </button>
             </div>

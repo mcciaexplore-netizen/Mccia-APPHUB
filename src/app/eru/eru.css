@@ -152,3 +152,41 @@
 .eru-drawer[data-open="true"] { transform: translateY(0); }
 .eru-drawer-handle { width: 2.5rem; height: 4px; border-radius: 99px; background: #cbd5e1; margin: 0.25rem auto 0.6rem; }
 @media (prefers-reduced-motion: reduce) { .eru-drawer, .eru-drawer-backdrop, .eru-notice { transition: none; animation: none; } }
+
+/* ------------------------------------------------------------------ dark mode (html.hub-dark: the hub's switch, src/lib/hub-theme-rules.ts)
+   Everything around the document goes dark. The document page itself (.eru-paper) stays white with its own dark text, like a sheet of
+   paper: it is what gets printed and exported, and tracked changes and comment highlights keep the colours they are defined in. The navy
+   stays as a fill with white text on it; navy TEXT on a dark surface becomes a light blue. */
+html.hub-dark {
+  --eru-navy-tint: rgba(56, 152, 214, 0.16);
+  --eru-navy-line: rgba(96, 165, 250, 0.35);
+  --eru-green-tint: rgba(22, 163, 74, 0.18);
+  --eru-red-tint: rgba(239, 68, 68, 0.16);
+  --eru-amber-tint: rgba(217, 119, 6, 0.2);
+  --eru-purple-tint: rgba(139, 92, 246, 0.2);
+  --eru-grey: #a3a3a3;
+  --eru-grey-tint: #1c1c1c;
+  --eru-page: #0a0a0a;
+  --eru-line: #262626;
+  --eru-shadow: 0 1px 3px rgba(0, 0, 0, 0.5);
+  --eru-shadow-hover: 0 6px 22px rgba(0, 0, 0, 0.6);
+}
+html.hub-dark .eru-card, html.hub-dark .eru-tabs, html.hub-dark .eru-editor-bar, html.hub-dark .eru-drawer { background: var(--c-white); }
+html.hub-dark .eru-root .text-primary, html.hub-dark .eru-tone-blue, html.hub-dark .eru-tool[aria-pressed="true"] { color: #7cc4f0; }
+html.hub-dark .eru-tone-neutral { color: #d4d4d4; border-color: #2a2a2a; }
+html.hub-dark .eru-tone-amber { color: #fbbf24; }
+html.hub-dark .eru-tone-purple { color: #c4b5fd; }
+html.hub-dark .eru-tone-green { color: #4ade80; }
+html.hub-dark .eru-tone-red { color: #f87171; }
+html.hub-dark .eru-tone-orange { color: #fb923c; }
+html.hub-dark .eru-btn-red { background: transparent; color: #f87171; }
+html.hub-dark .eru-btn-off { background: #1c1c1c; color: #737373; border-color: #2a2a2a; }
+html.hub-dark .eru-avatar { border-color: var(--c-white); }
+html.hub-dark .eru-tab:not([aria-selected="true"]):hover { color: var(--c-text); }
+html.hub-dark .eru-tool { color: #d4d4d4; }
+html.hub-dark .eru-tool-select { background: #161616; color: #e5e5e5; }
+html.hub-dark .eru-drop { background: #141414; border-color: #3a3a3a; }
+html.hub-dark .eru-desk { background: #161616; }
+html.hub-dark .eru-drawer-handle { background: #3a3a3a; }
+/* The white page keeps light-theme colours for anything inside it that uses the hub's tokens. */
+html.hub-dark .eru-paper { color-scheme: light; --c-text: #0f172a; --c-muted: #475569; --c-subtle: #64748b; --c-white: #ffffff; --c-alt: #f8fafc; --c-border: rgba(226, 232, 240, 0.85); }

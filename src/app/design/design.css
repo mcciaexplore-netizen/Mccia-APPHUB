@@ -109,3 +109,40 @@
 /* Pins on an image */
 .ds-pin { position: absolute; transform: translate(-50%, -50%); width: 26px; height: 26px; border-radius: 99px; background: var(--ds-red); color: #fff; font-size: 0.72rem; font-weight: 800; display: grid; place-items: center; border: 2px solid #fff; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.3); }
 .ds-pin[data-resolved="true"] { background: var(--ds-green); }
+
+/* ------------------------------------------------------------------ dark mode (html.hub-dark: the hub's switch, src/lib/hub-theme-rules.ts)
+   Also the public /review and /track pages (.ds-public). The navy stays as a fill with white text on it; navy TEXT on a dark surface is too
+   dim, so it becomes a light blue. Surfaces take the hub's dark tokens. */
+html.hub-dark {
+  --ds-navy-tint: rgba(59, 130, 246, 0.16);
+  --ds-navy-line: rgba(96, 165, 250, 0.35);
+  --ds-green-text: #34d399;
+  --ds-green-tint: rgba(16, 185, 129, 0.16);
+  --ds-amber-tint: rgba(217, 119, 6, 0.2);
+  --ds-red-tint: rgba(239, 68, 68, 0.16);
+  --ds-purple-tint: rgba(139, 92, 246, 0.2);
+  --ds-grey: #a3a3a3;
+  --ds-grey-tint: #1c1c1c;
+  --ds-page: #0a0a0a;
+  --ds-line: #262626;
+  --ds-shadow: 0 1px 3px rgba(0, 0, 0, 0.5);
+  --ds-shadow-hover: 0 6px 22px rgba(0, 0, 0, 0.6);
+}
+html.hub-dark .ds-public { color: var(--c-text); }
+html.hub-dark .min-h-screen:has(.ds-request-page) { background: var(--ds-page); }
+html.hub-dark .ds-card, html.hub-dark .ds-tabs, html.hub-dark .ds-tcard { background: var(--c-white); }
+html.hub-dark .ds-col { background: #141414; }
+html.hub-dark .ds-root .text-primary, html.hub-dark .ds-public .text-primary, html.hub-dark .ds-tone-blue, html.hub-dark .ds-step-text[data-on="true"] { color: #93c5fd; }
+html.hub-dark .ds-check { background: #161616; border-color: #525252; }
+html.hub-dark .ds-check:checked { border-color: var(--ds-navy-2); background-color: var(--ds-navy-2); }
+html.hub-dark .ds-tone-neutral { color: #d4d4d4; border-color: #2a2a2a; }
+html.hub-dark .ds-tone-amber, html.hub-dark .ds-load-full { color: #fbbf24; }
+html.hub-dark .ds-tone-purple { color: #c4b5fd; }
+html.hub-dark .ds-tone-red, html.hub-dark .ds-load-over { color: #f87171; }
+html.hub-dark .ds-tone-orange { color: #fb923c; }
+html.hub-dark .ds-load-off { background: #1a1a1a; color: #737373; }
+html.hub-dark .ds-btn-outline-red { background: transparent; color: #f87171; }
+html.hub-dark .ds-step-bar { background: #2a2a2a; }
+html.hub-dark .ds-drop { background: #141414; border-color: #3a3a3a; }
+html.hub-dark .ds-tab:not([aria-selected="true"]):not([aria-current="page"]):hover { color: var(--c-text); }
+html.hub-dark .ds-pin { border-color: #111111; }

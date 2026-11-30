@@ -4,7 +4,7 @@ import { Moon, Sun } from "lucide-react";
 import { Card } from "../ui";
 import { setThemePref, useTheme } from "./Theme";
 
-/** Profile → Appearance: the "Dark mode" switch (kept on this device), and going back to the device's own setting. */
+/** Profile → Appearance: the "Dark mode" switch (kept on this device, the same switch as in the hub's menu), and going back to the device's own setting. */
 export function AppearanceCard() {
   const { pref, dark, systemDark } = useTheme();
   return (
@@ -15,7 +15,7 @@ export function AppearanceCard() {
             {dark ? <Moon size={16} aria-hidden /> : <Sun size={16} aria-hidden />} Dark mode
           </p>
           <p className="mt-0.5 text-xs text-gray-500">
-            {pref ? `Your choice on this device. ` : `Following this device's setting (${systemDark ? "dark" : "light"}). `}
+            {pref ? `Your choice on this device, for the whole App Hub. ` : `Following this device's setting (${systemDark ? "dark" : "light"}). `}
             {pref && (
               <button type="button" className="att-link-btn" onClick={() => setThemePref(null)}>
                 Use the device setting

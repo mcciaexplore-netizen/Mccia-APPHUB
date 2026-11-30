@@ -42,8 +42,10 @@ export function hubProfileUnit(eq: Eq): void {
 
   // Dark mode rules
   eq("hub dark: the home page, Administrator, notifications and the modules built on the hub's tokens get dark mode", ["/", "/administrator", "/administrator/users/abc", "/notifications", "/team", "/approvals/hr", "/inventory/admin/maintenance/amc", "/ivr", "/ivr/admin", "/login", "/payment-desk"].map(hubDarkAllowed), Array(11).fill(true));
-  eq("hub dark: Attendance (its own dark mode) and the modules with their own look keep theirs, with or without a query; /attendancex is not Attendance",
-    ["/attendance", "/attendance/more/profile", "/attendance?tab=x", "/aistudio/admin", "/design", "/design/admin/board", "/eru/documents/1", "/cabs", "/cabs/driver", "/cabs/admin", "/review/abcdefghijklmnopqrstuvwxyz", "/track/DF-0001"].map(hubDarkAllowed), Array(12).fill(false));
+  eq("hub dark: AI Studio, DesignDesk (and its public pages), ERU and Cab Booking follow the hub's switch too",
+    ["/aistudio/admin", "/design", "/design/admin/board", "/eru/documents/1", "/cabs", "/cabs/driver", "/cabs/admin", "/review/abcdefghijklmnopqrstuvwxyz", "/track/DF-0001"].map(hubDarkAllowed), Array(9).fill(true));
+  eq("hub dark: only Attendance draws it with its own palette (the same choice turns on att-dark), with or without a query; /attendancex is not Attendance",
+    ["/attendance", "/attendance/more/profile", "/attendance?tab=x"].map(hubDarkAllowed), Array(3).fill(false));
   eq("hub dark: only the exact first path segment counts", ["/attendancex", "/designs", "/erus", "/?next=/attendance", "/administrator/attendance"].map(hubDarkAllowed), Array(5).fill(true));
   eq("hub dark: Attendance is always among the pages left alone", HUB_DARK_EXCLUDED.includes("/attendance"), true);
   eq("hub dark: a saved choice wins over the device; with none the device decides; junk saved counts as none",
@@ -54,7 +56,8 @@ export function hubProfileUnit(eq: Eq): void {
   eq("hub dark first paint: a saved dark choice puts hub-dark on a hub page before it paints", firstPaint("/administrator", "dark", false), ["hub-dark"]);
   eq("hub dark first paint: with no choice, a dark device gets it and a light device does not", [firstPaint("/", null, true), firstPaint("/", null, false)], [["hub-dark"], []]);
   eq("hub dark first paint: a saved light choice beats a dark device", firstPaint("/", "light", true), []);
-  eq("hub dark first paint: never on Attendance or a module with its own look, even when dark is saved", ["/attendance", "/attendance/admin/settings", "/design/admin", "/eru", "/aistudio", "/cabs/driver"].map((p) => firstPaint(p, "dark", true)), Array(6).fill([]));
+  eq("hub dark first paint: never hub-dark on Attendance (it uses att-dark), even when dark is saved", ["/attendance", "/attendance/admin/settings"].map((p) => firstPaint(p, "dark", true)), Array(2).fill([]));
+  eq("hub dark first paint: AI Studio, DesignDesk, ERU and Cab Booking get it like every hub page", ["/design/admin", "/eru", "/aistudio", "/cabs/driver"].map((p) => firstPaint(p, "dark", true)), Array(4).fill(["hub-dark"]));
   eq("hub dark first paint: a browser that blocks storage falls back to nothing, without an error (and the device setting is not consulted)", firstPaint("/", "dark", true, true), []);
   // Dropdowns in dark mode (src/app/globals.css): a #111111 panel with #F5F5F5 text, #1A1A1A under the row the pointer is on, the primary teal under the
   // chosen row, a dark search box and a dark scrollbar, for the Approval System's searchable dropdown, the people picker and the icon picker.

@@ -2,20 +2,25 @@
 
 import { useLayoutEffect, useSyncExternalStore } from "react";
 import { isDarkTheme, parseThemePref, themeColorFor, type ThemePref } from "@/lib/attendance/pwa-rules";
+import { HUB_THEME_KEY } from "@/lib/hub-theme-rules";
+import { setHubThemePref } from "@/components/HubTheme";
 
 /**
- * Dark mode for Attendance (MCCIA People). The person's choice is kept on this device (localStorage "att-theme": "light" or "dark");
- * without one it follows the device's setting (prefers-color-scheme). Dark mode is the class att-dark on <html>, set:
+ * Dark mode for Attendance (MCCIA People). It is the SAME choice as the hub's dark mode (localStorage "hub-theme", HubTheme.tsx): the
+ * switch here (Profile > Appearance) and the one in the hub's menu change one setting, and every module follows it at once. Without a
+ * choice it follows the device (prefers-color-scheme). Attendance draws it with its own palette, the class att-dark on <html>, set:
  *   - before the first paint, by THEME_SCRIPT (in the Attendance layout), so a dark page never flashes white;
  *   - then by ThemeController, which follows the choice and the device setting as they change, and removes the class when the person leaves
- *     Attendance for a hub page (the hub has no dark mode).
+ *     Attendance (the hub then puts its own hub-dark back: HubTheme.tsx).
+ * A choice saved before the two were joined ("att-theme") is carried over once, when the person has not chosen in the hub.
  */
 
-export const THEME_KEY = "att-theme";
-const EVENT = "att-theme-change";
+export const THEME_KEY = HUB_THEME_KEY;
+const OLD_KEY = "att-theme";
+const EVENT = "hub-theme-change";
 const DARK_QUERY = "(prefers-color-scheme: dark)";
 
-export const THEME_SCRIPT = `(function(){try{var p=localStorage.getItem("${THEME_KEY}");var d=p==="dark"||(p!=="light"&&window.matchMedia("${DARK_QUERY}").matches);if(d)document.documentElement.classList.add("att-dark")}catch(e){}})();`;
+export const THEME_SCRIPT = `(function(){try{var o=localStorage.getItem("${OLD_KEY}");if(o){if(!localStorage.getItem("${HUB_THEME_KEY}"))localStorage.setItem("${HUB_THEME_KEY}",o);localStorage.removeItem("${OLD_KEY}")}var p=localStorage.getItem("${HUB_THEME_KEY}");var d=p==="dark"||(p!=="light"&&window.matchMedia("${DARK_QUERY}").matches);if(d)document.documentElement.classList.add("att-dark")}catch(e){}})();`;
 
 const readPref = (): ThemePref => {
   try {
@@ -25,15 +30,9 @@ const readPref = (): ThemePref => {
   }
 };
 
-/** Saves the choice (null: follow the device again) and applies it at once. */
+/** Saves the choice for every module (null: follow the device again) and applies it at once. */
 export function setThemePref(pref: ThemePref): void {
-  try {
-    if (pref) localStorage.setItem(THEME_KEY, pref);
-    else localStorage.removeItem(THEME_KEY);
-  } catch {
-    // private window: it still applies until the page is closed
-  }
-  window.dispatchEvent(new Event(EVENT));
+  setHubThemePref(pref);
 }
 
 function subscribe(cb: () => void) {

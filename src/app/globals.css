@@ -396,6 +396,30 @@ html.hub-dark .text-gray-600 { color: var(--c-muted); }
 html.hub-dark .text-gray-400, html.hub-dark .text-\[\#777\], html.hub-dark .text-\[\#999\], html.hub-dark .text-\[\#8a9099\], html.hub-dark .text-\[\#9CA3AF\] { color: var(--c-subtle); }
 html.hub-dark .text-\[\#444\], html.hub-dark .text-\[\#222\] { color: var(--c-text); }
 
+/* Colours written straight into the markup of AI Studio, DesignDesk, ERU and Cab Booking (now that they follow the hub's switch): light
+   surfaces become the dark ones, hairlines drawn in black become light hairlines, and text colours made for a white page get a lighter
+   shade of the same hue. Their stylesheets' own colours are at the end of each module's .css file. */
+html.hub-dark .bg-\[\#f5f5f5\], html.hub-dark .bg-\[\#f0f2f5\], html.hub-dark .bg-\[\#fafafa\], html.hub-dark .bg-\[\#e5e7eb\], html.hub-dark .bg-\[\#f8fbff\], html.hub-dark .bg-slate-100 { background-color: var(--c-alt); }
+html.hub-dark .hover\:bg-\[\#f5f5f5\]:hover, html.hub-dark .hover\:bg-\[\#f0f2f5\]:hover, html.hub-dark .hover\:bg-\[\#fafafa\]:hover, html.hub-dark .hover\:bg-white:hover { background-color: var(--c-card-hover); }
+html.hub-dark .bg-\[\#e8f3f5\], html.hub-dark .bg-\[\#e8f1fa\], html.hub-dark .bg-\[\#E8F0FE\], html.hub-dark .hover\:bg-\[\#e8f3f5\]:hover { background-color: var(--c-blue-tint); }
+html.hub-dark .bg-\[\#ecfdf5\], html.hub-dark .bg-\[\#dcfce7\] { background-color: rgba(16, 185, 129, 0.14); }
+html.hub-dark .bg-\[\#fef3c7\], html.hub-dark .bg-\[\#fffbeb\] { background-color: rgba(251, 191, 36, 0.12); }
+html.hub-dark .border-black\/10, html.hub-dark .border-slate-300, html.hub-dark .border-\[\#e5e7eb\] { border-color: #2a2a2a; }
+html.hub-dark .border-black\/5 { border-color: #1f1f1f; }
+html.hub-dark .divide-black\/5 > :not(:last-child) { border-color: #1f1f1f; }
+html.hub-dark .hover\:border-gray-300:hover, html.hub-dark .hover\:border-\[\#9ca3af\]:hover { border-color: #525252; }
+html.hub-dark .border-white { border-color: var(--c-white); }
+html.hub-dark .text-\[\#003F8A\] { color: #93c5fd; }
+html.hub-dark .text-\[\#0F4C75\] { color: #7cc4f0; }
+html.hub-dark .text-\[\#2a6b7c\], html.hub-dark .hover\:text-\[\#2a6b7c\]:hover { color: var(--c-primary-text); }
+html.hub-dark .text-\[\#1a2b4a\] { color: var(--c-text); }
+html.hub-dark .text-\[\#0b63ad\], html.hub-dark .text-\[\#1d4ed8\] { color: #60a5fa; }
+html.hub-dark .text-\[\#15803d\] { color: #4ade80; }
+html.hub-dark .text-\[\#475569\], html.hub-dark .text-\[\#4b5563\], html.hub-dark .text-slate-600 { color: var(--c-muted); }
+html.hub-dark .text-\[\#6b7280\] { color: var(--c-subtle); }
+html.hub-dark .text-\[\#92400e\] { color: #fbbf24; }
+html.hub-dark .text-\[\#991b1b\], html.hub-dark .text-\[\#b91c1c\] { color: #f87171; }
+
 /* ------------------------------------------------------------------ dropdowns in dark mode
    Every list that opens from a field: the Approval System's searchable dropdown (.zd-*), the IVR people picker, the icon picker and the browser's own
    <select> lists. One set of values, so they all look alike: a #111111 panel with #F5F5F5 text, #1A1A1A under the row the mouse or the arrow keys are on,

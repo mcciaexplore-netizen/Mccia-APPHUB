@@ -12,16 +12,15 @@ export const parseHubThemePref = (raw: unknown): HubThemePref => (raw === "light
 export const isHubDark = (pref: HubThemePref, systemDark: boolean) => (pref ? pref === "dark" : systemDark);
 
 /**
- * The pages that keep their own look, where the hub's dark mode is never applied (nor offered in the menu):
- *   /attendance   MCCIA People has its own dark mode (Profile > Appearance), kept apart from the hub's
- *   /aistudio, /design, /eru, and DesignDesk's public /review and /track pages
- *                 each has its own design system with white cards written into its stylesheet; on the hub's dark colours their text
- *                 would be light on white. They can adopt dark mode when their own styles do.
- * /cabs      Cab Booking's rider and driver screens are an app of their own, with colours written into their markup
- * Every other page (the home page, Administrator, notifications, Approval System, Inventory, IVR-CRM ...) is built on the hub's colour
- * tokens and follows the choice.
+ * One choice for every module: the switch in the hub's menu and the one in MCCIA People (Profile > Appearance) both save this same
+ * preference, and every page follows it at once.
+ *
+ * How it is drawn differs in one place only: /attendance has its own dark palette (html.att-dark, src/app/attendance/attendance.css), so
+ * the hub's class is not put on its pages; the same choice turns its own dark mode on (components/attendance/pwa/Theme.tsx). Every other
+ * page gets html.hub-dark: the hub's tokens (src/app/globals.css), and for AI Studio, DesignDesk (with its public /review and /track pages),
+ * ERU and Cab Booking, their own dark colours at the end of each module's stylesheet and the shared overrides in globals.css.
  */
-export const HUB_DARK_EXCLUDED = ["/attendance", "/aistudio", "/design", "/eru", "/cabs", "/review", "/track"] as const;
+export const HUB_DARK_EXCLUDED = ["/attendance"] as const;
 
 export const HUB_DARK_QUERY = "(prefers-color-scheme: dark)";
 

@@ -90,3 +90,36 @@
 .ai-live { width: 8px; height: 8px; border-radius: 99px; background: var(--ai-green); animation: ai-pulse 1.8s infinite; }
 @media (prefers-reduced-motion: reduce) { .ai-live { animation: none; } .ai-card-hover:hover { transform: none; } }
 
+
+/* ------------------------------------------------------------------ dark mode (html.hub-dark: the hub's switch, src/lib/hub-theme-rules.ts)
+   The navy stays as a fill (buttons, the selected tab, avatars) with white text on it; navy TEXT on a dark surface is too dim, so it becomes
+   a light blue. Surfaces take the hub's dark tokens. */
+html.hub-dark {
+  --ai-navy-tint: rgba(59, 130, 246, 0.16);
+  --ai-navy-line: rgba(96, 165, 250, 0.35);
+  --ai-green-text: #34d399;
+  --ai-green-tint: rgba(16, 185, 129, 0.16);
+  --ai-amber-tint: rgba(217, 119, 6, 0.2);
+  --ai-red-tint: rgba(239, 68, 68, 0.16);
+  --ai-purple-tint: rgba(139, 92, 246, 0.2);
+  --ai-grey: #a3a3a3;
+  --ai-grey-tint: #1c1c1c;
+  --ai-page: #0a0a0a;
+  --ai-line: #262626;
+  --ai-shadow: 0 1px 3px rgba(0, 0, 0, 0.5);
+  --ai-shadow-hover: 0 6px 22px rgba(0, 0, 0, 0.6);
+}
+html.hub-dark .min-h-screen:has(.ai-request-page) { background: var(--ai-page); }
+html.hub-dark .ai-card, html.hub-dark .ai-tabs { background: var(--c-white); }
+html.hub-dark .ai-root .text-primary, html.hub-dark .ai-tone-blue, html.hub-dark .ai-step-text[data-on="true"] { color: #93c5fd; }
+html.hub-dark .ai-check { background: #161616; border-color: #525252; }
+html.hub-dark .ai-check:checked { border-color: var(--ai-navy-2); background-color: var(--ai-navy-2); }
+html.hub-dark .ai-tone-neutral { color: #d4d4d4; border-color: #2a2a2a; }
+html.hub-dark .ai-tone-amber { color: #fbbf24; }
+html.hub-dark .ai-tone-purple { color: #c4b5fd; }
+html.hub-dark .ai-tone-red { color: #f87171; }
+html.hub-dark .ai-tone-orange { color: #fb923c; }
+html.hub-dark .ai-btn-outline-red { background: transparent; color: #f87171; }
+html.hub-dark .ai-step-bar { background: #2a2a2a; }
+html.hub-dark .ai-drop { background: #141414; border-color: #3a3a3a; }
+html.hub-dark .ai-tab:not([aria-selected="true"]):not([aria-current="page"]):hover { color: var(--c-text); }
