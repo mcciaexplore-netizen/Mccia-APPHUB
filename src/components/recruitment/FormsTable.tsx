@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useConfirm } from "@/components/ConfirmDialog";
-import { deleteFormAction } from "@/lib/recruitment/actions/admin";
+import { deleteFormAction, setFormActiveAction } from "@/lib/recruitment/actions/admin";
 import { CopyLink } from "./FormBuilder";
 import { Badge } from "./ui";
 import { useAct } from "./use-act";
@@ -26,6 +26,9 @@ export function FormsTable({ forms }: { forms: FormRowDTO[] }) {
             <td>{f.isActive ? <Badge tone="green">Open</Badge> : <Badge>Closed</Badge>}</td>
             <td><div className="flex justify-end gap-1.5">
               <Link href={`/recruitment/admin/forms/${f.id}`} className="btn btn-ghost btn-sm">Edit</Link>
+              {f.isActive
+                ? <button type="button" className="btn btn-ghost btn-sm" disabled={pending} onClick={() => act(() => setFormActiveAction(f.id, false))}>Close</button>
+                : <button type="button" className="btn btn-primary btn-sm" disabled={pending} onClick={() => act(() => setFormActiveAction(f.id, true))}>Open</button>}
               <button type="button" className="btn btn-ghost btn-sm text-brand-red" disabled={pending}
                 onClick={async () => { if (await confirm({ title: `Delete "${f.name}"?`, message: "A form with submissions is closed instead, so its applications keep their answers.", confirmLabel: "Delete", danger: true })) act(() => deleteFormAction(f.id), { done: "Done." }); }}>Delete</button>
             </div></td>

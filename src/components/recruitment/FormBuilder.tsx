@@ -6,12 +6,31 @@ import { ArrowDown, ArrowUp, Copy, GripVertical, Lock, Plus, Trash2 } from "luci
 import { Modal } from "@/components/Modal";
 import { useToast } from "@/components/Toast";
 import type { RecFormField } from "@/db/recruitment-schema";
-import { saveFormAction } from "@/lib/recruitment/actions/admin";
+import { saveFormAction, setFormActiveAction } from "@/lib/recruitment/actions/admin";
 import { FIELD_TYPES, FIELD_TYPE_LABEL, type FieldType } from "@/lib/recruitment/rec.manifest";
 import { useAct } from "./use-act";
 
 const LOCKED = ["Full name", "Email", "Phone", "Resume (PDF or Word)", "Years of experience", "Current company", "LinkedIn profile"];
 const newId = () => `q${Math.random().toString(36).slice(2, 10)}`;
+
+/**
+ * Open / Closed for a form, as two buttons. On a saved form a press takes effect at once (no Save needed); on a new one it is saved with
+ * the form.
+ */
+export function OpenClosed({ active, pending, onChange }: { active: boolean; pending: boolean; onChange: (on: boolean) => void }) {
+  const btn = (on: boolean) =>
+    `btn btn-sm ${active === on ? (on ? "btn-primary" : "btn-danger") : "btn-ghost"}`;
+  return (
+    <div className="flex flex-wrap items-center gap-3">
+      <span className="label-xs">Applications</span>
+      <div role="group" aria-label="Taking applications" className="flex gap-1.5">
+        <button type="button" className={btn(true)} aria-pressed={active} disabled={pending || active} onClick={() => onChange(true)}>Open</button>
+        <button type="button" className={btn(false)} aria-pressed={!active} disabled={pending || !active} onClick={() => onChange(false)}>Closed</button>
+      </div>
+      <span className="text-xs text-muted">{active ? "The link is taking applications." : "The link says applications are closed."}</span>
+    </div>
+  );
+}
 
 /** Copies the form's public address to the clipboard. */
 export function CopyLink({ url }: { url: string }) {
@@ -53,7 +72,8 @@ export function FormBuilder({ id, initial, jobs, publicUrl }: {
               <option value="">Any open job (the applicant chooses)</option>{jobs.map((j) => <option key={j.id} value={j.id}>{j.title}</option>)}
             </select></label>
         </div>
-        <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={isActive} onChange={(e) => setActive(e.target.checked)} /> Taking applications (off: the link says applications are closed)</label>
+        <OpenClosed active={isActive} pending={pending}
+          onChange={(on) => (id ? act(() => setFormActiveAction(id, on), { after: () => setActive(on) }) : setActive(on))} />
         {publicUrl && <div className="flex flex-wrap items-center gap-2 rounded-[10px] bg-alt px-3 py-2 text-sm"><span className="min-w-0 flex-1 truncate font-mono text-xs text-ink">{publicUrl}</span><CopyLink url={publicUrl} /></div>}
       </section>
 

@@ -85,6 +85,18 @@ export async function saveFormAction(id: string | null, input: unknown): Promise
   }, "Form saved.");
 }
 
+/** Opens or closes a form at once: closed, its public link says applications are closed. */
+export async function setFormActiveAction(id: string, active: boolean): Promise<ActionResult> {
+  return run(async () => {
+    const u = await assertRecruiter();
+    const f = await getForm(uuid.parse(id));
+    if (!f) throw new RecError("That form no longer exists.");
+    if (f.departmentId) checkDepartment(u, f.departmentId);
+    await db.execute(sql`update rec_forms set is_active = ${!!active}, updated_at = now() where id = ${f.id}`);
+    refresh("/recruitment/admin/forms", `/recruitment/admin/forms/${f.id}`);
+  }, active ? "Form open: the link is taking applications." : "Form closed: the link now says applications are closed.");
+}
+
 export async function deleteFormAction(id: string): Promise<ActionResult<"deleted" | "deactivated">> {
   return run(async () => {
     const u = await assertRecruiter();
