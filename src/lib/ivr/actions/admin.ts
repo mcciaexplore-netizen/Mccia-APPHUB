@@ -5,7 +5,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { db } from "@/lib/ivr/db";
 import { integrations, smartfloAgents } from "@/db/ivr-schema";
-import { clearSmartfloLink, isAgentNow, saveProfile } from "@/lib/ivr/host-adapter";
+import { addAgentAccount, clearSmartfloLink, isAgentNow, removeAgentAccess, saveProfile, updateAgentIdentity } from "@/lib/ivr/host-adapter";
 import { audit } from "@/lib/ivr/audit";
 import { encryptJson } from "@/lib/ivr/crypto";
 import { EXTENSION_RE } from "@/lib/ivr/agent-number";
@@ -45,6 +45,108 @@ export async function saveAgentProfile(id: string, input: z.input<typeof profile
     await audit(me.id, "agent.profile", id);
     revalidatePath("/ivr/admin/agents");
     return { ok: true, message: "Saved" };
+  } catch (e) {
+    return fail(e);
+  }
+}
+
+const agentFields = z.object({
+  name: z.string().trim().min(2, "Enter the agent's name").max(120),
+  email: z.string().trim().toLowerCase().email("Enter a valid email"),
+  phone: z.string().trim().max(30).optional(),
+  softphoneExtension: extension,
+  smartfloAgentId: z.string().max(100).optional(),
+});
+
+/** Phone and extension, checked the same way as the Edit row. */
+function profileFrom(p: { phone?: string; softphoneExtension?: string }): { phone: string | null; softphoneExtension: string | null } | string {
+  const phone = p.phone ? normalizePhone(p.phone) : null;
+  if (p.phone && !phone) return "That phone number is not valid.";
+  return { phone, softphoneExtension: p.softphoneExtension || null };
+}
+
+/** Links (or, with "", unlinks) a person's Smartflo agent: the same rules as the dropdown on the Agents page. */
+async function linkAgent(userId: string, agentId: string | undefined, actorId: string) {
+  if (agentId === undefined) return;
+  if (agentId) {
+    const [agent] = await db.select().from(smartfloAgents).where(eq(smartfloAgents.id, agentId)).limit(1);
+    if (!agent) throw new Error("That Smartflo agent was not found. Refresh the page.");
+    await clearSmartfloLink(agentId);
+    await db.update(smartfloAgents).set({ mappedUserId: null }).where(and(eq(smartfloAgents.mappedUserId, userId), ne(smartfloAgents.id, agentId)));
+    await db.update(smartfloAgents).set({ mappedUserId: userId }).where(eq(smartfloAgents.id, agentId));
+    await saveProfile(userId, { smartfloAgentId: agentId });
+  } else {
+    await db.update(smartfloAgents).set({ mappedUserId: null }).where(eq(smartfloAgents.mappedUserId, userId));
+    await saveProfile(userId, { smartfloAgentId: null });
+  }
+  await audit(actorId, "ivr.map", agentId || undefined, { userId });
+}
+
+/**
+ * Add agent: a new hub account (role Member, Membership CRM given, a temporary password emailed) or, when the email already has an
+ * account, Membership CRM given to it. Then their phone, extension and Smartflo agent.
+ */
+export async function addAgentAction(input: z.input<typeof agentFields>): Promise<ActionResult & { tempPassword?: string | null }> {
+  try {
+    const me = await assertAdmin();
+    const p = agentFields.safeParse(input);
+    if (!p.success) return { ok: false, error: zodMsg(p.error) };
+    const profile = profileFrom(p.data);
+    if (typeof profile === "string") return { ok: false, error: profile };
+    const r = await addAgentAccount(me, { name: p.data.name, email: p.data.email });
+    await saveProfile(r.userId, profile);
+    await linkAgent(r.userId, p.data.smartfloAgentId || undefined, me.id);
+    await audit(me.id, "agent.add", r.userId, { created: r.created });
+    revalidatePath("/ivr/admin/agents");
+    revalidatePath("/ivr/admin/integrations");
+    const sent =
+      r.delivery === "sent"
+        ? ` Their sign-in details were emailed to ${p.data.email}.`
+        : r.tempPassword
+          ? " The email could not be sent: give them the temporary password below. It is shown only once."
+          : "";
+    return {
+      ok: true,
+      message: r.created ? `${p.data.name} was added as a Membership CRM agent.${sent}` : `${p.data.name} already had a hub account and now has Membership CRM.`,
+      tempPassword: r.tempPassword,
+    };
+  } catch (e) {
+    return fail(e);
+  }
+}
+
+/** Edit: name and email (Member accounts only), phone, softphone extension and Smartflo agent. */
+export async function updateAgentAction(id: string, input: z.input<typeof agentFields>): Promise<ActionResult> {
+  try {
+    const me = await assertAdmin();
+    if (!z.string().uuid().safeParse(id).success) return { ok: false, error: "Unknown agent." };
+    const p = agentFields.safeParse(input);
+    if (!p.success) return { ok: false, error: zodMsg(p.error) };
+    if (!(await isAgentNow(id))) return { ok: false, error: "That person is not a Membership CRM agent any more." };
+    const profile = profileFrom(p.data);
+    if (typeof profile === "string") return { ok: false, error: profile };
+    await updateAgentIdentity(me, id, { name: p.data.name, email: p.data.email });
+    await saveProfile(id, profile);
+    await linkAgent(id, p.data.smartfloAgentId, me.id);
+    await audit(me.id, "agent.profile", id);
+    revalidatePath("/ivr/admin/agents");
+    revalidatePath("/ivr/admin/integrations");
+    return { ok: true, message: `${p.data.name} saved.` };
+  } catch (e) {
+    return fail(e);
+  }
+}
+
+/** Delete: takes Membership CRM away. The hub account, calls, notes and members are kept. */
+export async function removeAgentAction(id: string): Promise<ActionResult> {
+  try {
+    const me = await assertAdmin();
+    if (!z.string().uuid().safeParse(id).success) return { ok: false, error: "Unknown agent." };
+    if (id === me.id) return { ok: false, error: "You cannot remove your own Membership CRM access." };
+    const { name } = await removeAgentAccess(me, id);
+    await audit(me.id, "agent.remove", id);
+    for (const path of ["/ivr/admin/agents", "/ivr/admin/integrations", "/ivr/admin/members"]) revalidatePath(path);
+    return { ok: true, message: `${name} no longer has Membership CRM. Their calls, notes and members are kept.` };
   } catch (e) {
     return fail(e);
   }

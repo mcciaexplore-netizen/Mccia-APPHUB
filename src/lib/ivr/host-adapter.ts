@@ -2,7 +2,13 @@ import "server-only";
 import { cache } from "react";
 import { and, asc, eq, inArray, sql, type SQL } from "drizzle-orm";
 import { db, rowsOf } from "./db";
-import { users } from "@/db/schema";
+import { apps, userAppAccess, users } from "@/db/schema";
+import { createAccount } from "@/lib/accounts";
+import { writeAudit } from "@/lib/audit";
+import { isEnvAdmin } from "@/lib/auth";
+import { domainsLabel, isEmailAllowed } from "@/lib/domains";
+import { deliverInvite, hashToken, tempPassword } from "@/lib/invites";
+import { hashPassword } from "@/lib/passwords";
 import { agentProfiles } from "@/db/ivr-schema";
 import { getCurrentUser as hostCurrentUser } from "@/lib/permissions";
 import { IVR_ADMIN_URL_PATTERN, IVR_USER_URL_PATTERN, effectiveRole, ivrRolesFor, type IvrRole } from "./ivr.manifest";
@@ -160,4 +166,113 @@ export async function clearSmartfloLink(agentId: string, exceptUserId?: string) 
     .update(agentProfiles)
     .set({ smartfloAgentId: null, updatedAt: new Date() })
     .where(and(eq(agentProfiles.smartfloAgentId, agentId), exceptUserId ? sql`${agentProfiles.userId} <> ${exceptUserId}` : undefined));
+}
+
+// ---- Managing agents from Membership Admin → Agents ---------------------------------------------------------------------------
+// A Membership admin may add an agent (a new hub account with the Member role and the Membership CRM application, or Membership CRM
+// given to an existing account), correct the name and email of an agent whose hub role is Member, and take Membership CRM away. Nothing
+// else about the hub: no other role, application or person. Every change is written to the hub's audit log as well.
+
+export class AgentAdminError extends Error {}
+type Actor = { id: string; name: string };
+
+/** The Membership CRM application (the agents' tile), or an error when it is missing or switched off. */
+async function ivrAgentAppId(): Promise<{ id: string; name: string }> {
+  const res = await db.execute(sql`
+    select a.id, a.name from apps a join departments d on d.id = a.department_id
+    where a.is_active and d.is_active and a.status <> 'unavailable' and a.url ~ ${IVR_USER_URL_PATTERN}
+    order by a.created_at limit 1`);
+  const app = rowsOf<{ id: string; name: string }>(res)[0];
+  if (!app) throw new AgentAdminError("The Membership CRM application is missing or switched off in Administrator → Applications.");
+  return app;
+}
+
+function checkEmail(email: string) {
+  if (!isEmailAllowed(email)) throw new AgentAdminError(`Email must end with ${domainsLabel()}.`);
+  if (isEnvAdmin(email)) throw new AgentAdminError("That address is a main admin account, which is set in the environment settings.");
+}
+
+export type AddAgentOutcome = { userId: string; created: boolean; delivery: "sent" | "failed" | "manual" | "none"; tempPassword: string | null };
+
+/**
+ * Adds an agent by email. No hub account with that email: one is created (role Member, Membership CRM given, a temporary password
+ * emailed, to be changed at the first sign-in). An active account already there: it is given Membership CRM, nothing else changes.
+ */
+export async function addAgentAccount(actor: Actor, input: { name: string; email: string }): Promise<AddAgentOutcome> {
+  const email = input.email.trim().toLowerCase();
+  const name = input.name.trim();
+  checkEmail(email);
+  const app = await ivrAgentAppId();
+  const [existing] = await db.select({ id: users.id, name: users.name, isActive: users.isActive, status: users.status }).from(users).where(eq(users.email, email)).limit(1);
+  if (existing) {
+    if (!existing.isActive || existing.status !== "approved") throw new AgentAdminError(`${existing.name} has a hub account that is not active. Ask the Support Admin to activate it first.`);
+    if (await isAgentNow(existing.id)) throw new AgentAdminError(`${existing.name} is already a Membership CRM agent.`);
+    await db.insert(userAppAccess).values({ userId: existing.id, appId: app.id, grantedById: actor.id, appRole: "user" }).onConflictDoNothing();
+    await writeAudit(actor, [
+      { action: "access.change", targetType: "user", targetId: existing.id, targetLabel: existing.name, details: { source: "membership_admin", mode: "add", added: [app.name], removed: [] } },
+    ]);
+    return { userId: existing.id, created: false, delivery: "none", tempPassword: null };
+  }
+  const temp = tempPassword();
+  const id = await createAccount(actor, {
+    name, email, role: "member", branchId: null, teamId: null, managerId: null, designation: null, appIds: [app.id],
+    passwordHash: await hashPassword(temp), mustChangePassword: true, inviteTokenHash: hashToken(temp), source: "admin",
+  });
+  if (!id) throw new AgentAdminError("That email already has an account. Try again.");
+  await writeAudit(actor, [
+    { action: "user.create", targetType: "user", targetId: id, targetLabel: name, details: { source: "membership_admin", role: "member", credential: "temporary password emailed" } },
+    { action: "access.change", targetType: "user", targetId: id, targetLabel: name, details: { source: "create", mode: "add", added: [app.name], removed: [], before: [], after: [app.name] } },
+  ]);
+  const { delivery, link } = await deliverInvite({ name, email }, temp, { role: "Member", applications: [app.name] });
+  return { userId: id, created: true, delivery, tempPassword: link };
+}
+
+/** Which of these agents' names and emails a Membership admin may change: those whose hub role is Member (never an admin's account). */
+export async function identityEditable(ids: string[]): Promise<Set<string>> {
+  if (!ids.length) return new Set();
+  const rows = await db.select({ id: users.id, role: users.role, email: users.email }).from(users).where(inArray(users.id, ids));
+  return new Set(rows.filter((r) => r.role === "member" && !isEnvAdmin(r.email)).map((r) => r.id));
+}
+
+/** Corrects an agent's name and sign-in email. Only for a Member's account; the email must be free and on an allowed domain. */
+export async function updateAgentIdentity(actor: Actor, userId: string, input: { name: string; email: string }) {
+  const [u] = await db.select({ name: users.name, email: users.email, role: users.role }).from(users).where(eq(users.id, userId)).limit(1);
+  if (!u) throw new AgentAdminError("That person no longer exists.");
+  const name = input.name.trim();
+  const email = input.email.trim().toLowerCase();
+  if (name === u.name && email === u.email) return;
+  if (u.role !== "member" || isEnvAdmin(u.email)) {
+    throw new AgentAdminError(`${u.name}'s name and email can only be changed in Administrator → People (their hub role is not Member).`);
+  }
+  if (email !== u.email) {
+    checkEmail(email);
+    const [taken] = await db.select({ id: users.id }).from(users).where(eq(users.email, email)).limit(1);
+    if (taken) throw new AgentAdminError("Another account already uses that email.");
+  }
+  await db.update(users).set({ name, email }).where(eq(users.id, userId));
+  await writeAudit(actor, [
+    { action: "user.update", targetType: "user", targetId: userId, targetLabel: name, details: { source: "membership_admin", ...(name !== u.name ? { name: { from: u.name, to: name } } : {}), ...(email !== u.email ? { email: { from: u.email, to: email } } : {}) } },
+  ]);
+}
+
+/**
+ * Takes Membership CRM away from an agent. Their hub account, their other applications, their IVR-CRM profile, calls, notes and members
+ * all stay (past calls still show under their name).
+ */
+export async function removeAgentAccess(actor: Actor, userId: string): Promise<{ name: string }> {
+  const [u] = await db.select({ name: users.name }).from(users).where(eq(users.id, userId)).limit(1);
+  if (!u) throw new AgentAdminError("That person no longer exists.");
+  const ivrApps = await db.select({ id: apps.id, name: apps.name }).from(apps).where(sql`${apps.url} ~ ${IVR_USER_URL_PATTERN}`);
+  if (!ivrApps.length) return { name: u.name };
+  const gone = await db
+    .delete(userAppAccess)
+    .where(and(eq(userAppAccess.userId, userId), inArray(userAppAccess.appId, ivrApps.map((a) => a.id))))
+    .returning({ appId: userAppAccess.appId });
+  if (gone.length) {
+    const names = ivrApps.filter((a) => gone.some((g) => g.appId === a.id)).map((a) => a.name);
+    await writeAudit(actor, [
+      { action: "access.change", targetType: "user", targetId: userId, targetLabel: u.name, details: { source: "membership_admin", mode: "remove", added: [], removed: names } },
+    ]);
+  }
+  return { name: u.name };
 }

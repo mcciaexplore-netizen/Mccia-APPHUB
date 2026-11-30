@@ -1,11 +1,11 @@
 import { asc } from "drizzle-orm";
 import { db } from "@/lib/ivr/db";
 import { smartfloAgents } from "@/db/ivr-schema";
-import { AgentsManager, type AgentOpt, type AgentRowDTO } from "@/components/ivr/admin/agents-manager";
+import { AddAgentButton, AgentsManager, type AgentOpt, type AgentRowDTO } from "@/components/ivr/admin/agents-manager";
 import { PageHeader } from "@/components/ivr/ui";
 import { getAgentWorkload } from "@/lib/ivr/assign";
 import { requireAdmin } from "@/lib/ivr/dal";
-import { listIvrAgents, namesOf } from "@/lib/ivr/host-adapter";
+import { identityEditable, listIvrAgents, namesOf } from "@/lib/ivr/host-adapter";
 
 export const metadata = { title: "Agents" };
 
@@ -17,7 +17,10 @@ export default async function AgentsPage() {
     db.select().from(smartfloAgents).orderBy(asc(smartfloAgents.name)),
     getAgentWorkload(),
   ]);
-  const takenNames = await namesOf([...new Set(sf.map((a) => a.mappedUserId).filter((x): x is string => !!x))]);
+  const [takenNames, editable] = await Promise.all([
+    namesOf([...new Set(sf.map((a) => a.mappedUserId).filter((x): x is string => !!x))]),
+    identityEditable(agents.map((a) => a.id)),
+  ]);
   const dto: AgentRowDTO[] = agents.map((u) => ({
     id: u.id,
     name: u.name,
@@ -26,6 +29,7 @@ export default async function AgentsPage() {
     softphoneExtension: u.softphoneExtension,
     agentId: sf.find((a) => a.mappedUserId === u.id)?.id ?? null,
     open: workload.find((w) => w.id === u.id)?.open ?? 0,
+    identityEditable: editable.has(u.id),
   }));
   const opts: AgentOpt[] = sf.map((a) => ({
     id: a.id,
@@ -36,7 +40,8 @@ export default async function AgentsPage() {
     <div className="grid gap-5">
       <PageHeader
         title="Agents"
-        subtitle="Everyone given the Membership CRM application in the hub. Link each to their Smartflo agent so their calls are theirs. To add or remove an agent, give or take away Membership CRM in Administrator → Applications."
+        subtitle="Everyone with the Membership CRM application. Add an agent here, link each to their Smartflo agent so their calls are theirs, or remove their CRM access."
+        actions={<AddAgentButton smartflo={opts} />}
       />
       <AgentsManager agents={dto} smartflo={opts} />
     </div>
