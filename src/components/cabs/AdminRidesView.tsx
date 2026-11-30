@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
-import { KeyRound, UserCheck, X } from "lucide-react";
+import { KeyRound, Repeat, UserCheck, X } from "lucide-react";
 import { useToast } from "@/components/Toast";
 import { cabsApi } from "./api";
 import { AssignDialog, type DriverOption, type VehicleOption } from "./AssignDialog";
@@ -19,6 +19,7 @@ export function AdminRidesView({ rides, drivers, vehicles, empty }: { rides: Rid
   const toast = useToast();
   const [pending, start] = useTransition();
   const [assigning, setAssigning] = useState<RideView | null>(null);
+  const [reassigning, setReassigning] = useState<RideView | null>(null);
   const [cancelling, setCancelling] = useState<RideView | null>(null);
   const run = (fn: () => Promise<unknown>, done: string, after: () => void) => start(async () => {
     try { await fn(); toast.success(done); after(); router.refresh(); } catch (e) { toast.error((e as Error).message); }
@@ -40,6 +41,7 @@ export function AdminRidesView({ rides, drivers, vehicles, empty }: { rides: Rid
               <td><StatusBadge status={r.status} />{r.status === "cancelled" && r.cancelReason && <span className="mt-1 block max-w-xs text-xs text-muted">{r.cancelReason}</span>}</td>
               <td><div className="flex justify-end gap-1.5">
                 {r.status === "pending" && <button className="btn btn-primary btn-sm" disabled={pending} onClick={() => setAssigning(r)}><UserCheck size={14} /> Assign</button>}
+                {r.status === "assigned" && <button className="btn btn-ghost btn-sm" disabled={pending} onClick={() => setReassigning(r)} data-reassign><Repeat size={14} /> Reassign</button>}
                 {r.status === "assigned" && r.hasOtp && <button className="btn btn-ghost btn-sm" disabled={pending} title="Make a new OTP: the rider sees it on My Rides"
                   onClick={() => run(() => cabsApi(`/api/cabs/rides/${r.id}/otp/reset`, "POST"), "New OTP made. The rider sees it on My Rides.", () => {})}><KeyRound size={14} /> New OTP</button>}
                 {(r.status === "pending" || r.status === "assigned") && <button className="btn btn-ghost btn-sm text-brand-red" disabled={pending} onClick={() => setCancelling(r)}><X size={14} /> Cancel</button>}
@@ -51,6 +53,8 @@ export function AdminRidesView({ rides, drivers, vehicles, empty }: { rides: Rid
       </table></div>
       {assigning && <AssignDialog ride={assigning} drivers={drivers} vehicles={vehicles} pending={pending}
         onAssign={(v) => run(() => cabsApi(`/api/cabs/rides/${assigning.id}/assign`, "POST", v), "Ride assigned", () => setAssigning(null))} onClose={() => setAssigning(null)} />}
+      {reassigning && <AssignDialog reassign ride={reassigning} drivers={drivers} vehicles={vehicles} pending={pending}
+        onAssign={(v) => run(() => cabsApi(`/api/cabs/rides/${reassigning.id}/reassign`, "POST", v), "Ride reassigned. The rider and the drivers were told.", () => setReassigning(null))} onClose={() => setReassigning(null)} />}
       {cancelling && <CancelRideDialog ride={cancelling} pending={pending} onClose={() => setCancelling(null)}
         onCancel={(reason) => run(() => cabsApi(`/api/cabs/rides/${cancelling.id}/cancel?as=admin`, "POST", { reason }), "Ride cancelled", () => setCancelling(null))} />}
     </>

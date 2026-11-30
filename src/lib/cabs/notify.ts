@@ -14,8 +14,8 @@ import { cabAdminRecipients, hubUserIdByEmail } from "./host-adapter";
 
 export type RideFacts = { id: string; pickup: string; dropoff: string; scheduledFor: Date };
 type Person = { userId: string | null; email: string };
-/** `email: false`: the bell only (the admins' "new request" notices). */
-type Notice = { to: Person; event: string; title: string; body: string; link: string; email?: boolean };
+/** `email: false`: the bell only (the admins' "new request" notices). `subject`: the email's subject when it differs from the bell's title. */
+type Notice = { to: Person; event: string; title: string; body: string; link: string; email?: boolean; subject?: string };
 let warnedNoSmtp = false;
 
 const when = (r: RideFacts) => formatIST(r.scheduledFor);
@@ -26,7 +26,7 @@ async function send(ride: RideFacts, notices: Notice[]): Promise<void> {
   await notifyUsers(notices.filter((n): n is Notice & { to: { userId: string } } => !!n.to.userId).map((n) => ({ userId: n.to.userId, kind: `cabs.${n.event}`, title: n.title, body: n.body, link: n.link, dedupeKey: `cabs:${ride.id}:${n.event}:${n.to.userId}` })));
   let base = "";
   try { base = siteUrl(); } catch { /* no APP_BASE_URL: the email goes without a link */ }
-  const results = await Promise.all(notices.filter((n) => n.to.email && n.email !== false).map(async (n) => ({ event: n.event, result: await sendMail(n.to.email, n.title,
+  const results = await Promise.all(notices.filter((n) => n.to.email && n.email !== false).map(async (n) => ({ event: n.event, result: await sendMail(n.to.email, n.subject ?? n.title,
     `<p>${escapeHtml(n.title)}</p><p>${escapeHtml(n.body)}</p>${base ? `<p><a href="${escapeHtml(base + n.link)}">Open MCCIA Cabs</a></p>` : ""}`) })));
   for (const { event, result } of results) {
     if (result === "not_configured" && !warnedNoSmtp) { warnedNoSmtp = true; console.warn("[cabs] emails are not being sent: SMTP is not set up (SMTP_HOST and SMTP_FROM). Riders and drivers only get the hub bell, and drivers without a hub account get nothing."); }
@@ -66,10 +66,40 @@ export const driverPerson = async (email: string | null): Promise<Person> => {
   return { userId: await hubUserIdByEmail(email), email };
 };
 
-export const rideAssigned = (ride: RideFacts, requester: Person, driver: Person & { name: string }, vehicle: { plate: string; model: string }) => send(ride, [
+/** What a driver is told about a ride given to them: on the bell "New ride assigned: pickup → drop", by email with the subject "New ride assigned". */
+const newRideForDriver = (ride: RideFacts, driver: Person, rider: string, passengers: number, plate: string, event: string): Notice => ({
+  to: driver, event, title: `New ride assigned: ${route(ride)}`, subject: "New ride assigned", link: "/cabs/driver",
+  body: `Pickup: ${ride.pickup}. Drop: ${ride.dropoff}. Time: ${when(ride)}. Passenger: ${rider}${passengers > 1 ? ` (${passengers} people)` : ""}. Vehicle: ${plate}.`,
+});
+
+export const rideAssigned = (ride: RideFacts, requester: Person & { name: string }, driver: Person & { name: string }, vehicle: { plate: string; model: string }, passengers = 1) => send(ride, [
   { to: requester, event: "assigned", title: "Your ride is confirmed", body: `Driver: ${driver.name}, Vehicle: ${vehicle.plate} (${vehicle.model}). ${route(ride)}, ${when(ride)}. Your OTP for the driver is on My Rides.`, link: "/cabs/rides" },
-  { to: driver, event: "assigned-driver", title: "New ride assigned to you", body: `${route(ride)}, ${when(ride)}, in ${vehicle.plate}.`, link: "/cabs/driver" },
+  newRideForDriver(ride, driver, requester.name, passengers, vehicle.plate, "assigned-driver"),
 ]);
+
+/**
+ * An admin changed an assigned ride's driver and/or vehicle. The rider hears who now drives (or which car); the old driver that the ride
+ * was taken off them; the new driver that it is theirs. Only the vehicle changed: the rider and the same driver hear of the car. Each
+ * reassignment is its own notice (dedupe keys carry the time), so a second change is not swallowed.
+ */
+export const rideReassigned = (
+  ride: RideFacts,
+  requester: Person & { name: string },
+  c: { driverChanged: boolean; newDriver: Person & { name: string }; oldDriver: Person | null; vehicle: { plate: string; model: string }; passengers: number },
+) => {
+  const stamp = Date.now();
+  return send(ride, [
+    c.driverChanged
+      ? { to: requester, event: `reassigned-${stamp}`, title: `Your driver has been updated: ${c.newDriver.name}`, body: `Vehicle: ${c.vehicle.plate} (${c.vehicle.model}). ${route(ride)}, ${when(ride)}. Your OTP stays the same.`, link: "/cabs/rides" }
+      : { to: requester, event: `reassigned-${stamp}`, title: `Your car has been updated: ${c.vehicle.plate}`, body: `${c.vehicle.model}, with ${c.newDriver.name}. ${route(ride)}, ${when(ride)}. Your OTP stays the same.`, link: "/cabs/rides" },
+    ...(c.driverChanged
+      ? [
+          ...(c.oldDriver ? [{ to: c.oldDriver, event: `unassigned-driver-${stamp}`, title: "Your ride has been reassigned", body: `${route(ride)}, ${when(ride)} is now with another driver. You do not need to do it.`, link: "/cabs/driver" }] : []),
+          newRideForDriver(ride, c.newDriver, requester.name, c.passengers, c.vehicle.plate, `assigned-driver-${stamp}`),
+        ]
+      : [{ to: c.newDriver, event: `vehicle-changed-${stamp}`, title: `Vehicle changed for your ride: ${c.vehicle.plate}`, body: `${route(ride)}, ${when(ride)}. Take ${c.vehicle.plate} (${c.vehicle.model}).`, link: "/cabs/driver" }]),
+  ]);
+};
 
 export const rideCompleted = (ride: RideFacts, requester: Person) => send(ride, [
   { to: requester, event: "completed", title: "Your ride is complete", body: `${route(ride)}.`, link: "/cabs/rides" },

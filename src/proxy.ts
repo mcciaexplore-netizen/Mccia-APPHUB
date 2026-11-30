@@ -18,7 +18,7 @@ import { ADMIN_COOKIE, ADMIN_IDLE, SESSION_COOKIE, cookieOptions, sign, verify }
  * hub sign-in: the token in the address is the key, and each page checks it itself (src/lib/design/tokens.ts).
  */
 const DESIGN_PUBLIC_PATH = /^\/(?:review\/[A-Za-z0-9_-]{20,100}|track\/[A-Za-z0-9.-]{6,80}|api\/design\/public\/review\/[A-Za-z0-9_-]{20,100}\/file)$/;
-const DRIVER_PATH = /^\/(?:cabs\/driver(?:\/.*)?|cabs\/driver-login|api\/cabs\/(?:driver-access|driver-login|driver-logout|driver-me|driver\/availability|location|rides\/[^/]+\/(?:otp\/verify|start|complete)))$/;
+const DRIVER_PATH = /^\/(?:cabs\/driver(?:\/.*)?|cabs\/driver-login|api\/cabs\/(?:driver-access|driver-login|driver-logout|driver-me|driver\/availability|driver\/rides|location|rides\/[^/]+\/(?:otp\/verify|start|complete)))$/;
 
 export function proxy(req: NextRequest) {
   const { pathname, search, protocol } = req.nextUrl;

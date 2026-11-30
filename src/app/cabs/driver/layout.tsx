@@ -3,6 +3,7 @@ import { Suspense } from "react";
 import { ConfirmProvider } from "@/components/ConfirmDialog";
 import { CabsTopBar } from "@/components/cabs/CabsShell";
 import { CabsDriverSidebar } from "@/components/cabs/DriverSidebar";
+import { DriverRideWatcher } from "@/components/cabs/DriverRideWatcher";
 import { LocationSharer } from "@/components/cabs/LocationSharer";
 import { OnlineToggle } from "@/components/cabs/OnlineToggle";
 import { listRides } from "@/lib/cabs/bookings";
@@ -34,6 +35,8 @@ export default async function Layout({ children }: { children: React.ReactNode }
       <div className="min-h-dvh bg-[#f0f2f5]">
         <CabsTopBar narrow label="Driver" hubLink={user.via === "hub"} right={unread === null ? status : <div className="flex items-center gap-2"><HubBell unread={unread} />{status}</div>} />
         <main className="page-slot mx-auto max-w-[480px] space-y-4 px-4 pb-28 pt-5">
+          {/* A driver's app checks for new rides every 30 seconds, on every tab (an admin's preview does not). */}
+          {user.driverId && <DriverRideWatcher />}
           {running && <LocationSharer rideId={running.id} />}
           {children}
         </main>

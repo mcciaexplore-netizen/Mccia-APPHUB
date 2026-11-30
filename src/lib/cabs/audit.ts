@@ -15,6 +15,7 @@ import type { CabUser } from "./host-adapter";
 export const AUDIT_ACTIONS = {
   ride_created: "Ride booked",
   ride_assigned: "Ride assigned",
+  ride_reassigned: "Ride reassigned",
   ride_started: "Ride started",
   ride_completed: "Ride completed",
   ride_cancelled: "Ride cancelled",

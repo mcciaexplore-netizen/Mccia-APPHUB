@@ -10,6 +10,8 @@ export type RideView = {
   /** Whether the ride has an OTP; the code itself only on the rider's own rides. */
   hasOtp: boolean; otp?: { code: string; usable: boolean } | null;
   passengers: number; tripType: "now" | "scheduled" | "multiday"; endsAt: string | null; stops: { text: string; lat: number | null; lng: number | null }[];
+  /** The assigned driver and vehicle, for Reassign to start from (admin screens). */
+  driverId?: string | null; vehicleId?: string | null;
 };
 
 /** Turns a ride from the database into what the browser gets. */
@@ -18,6 +20,7 @@ export const rideView = (r: Omit<RideView, "scheduledFor" | "createdAt" | "endsA
   pickup: r.pickup, dropoff: r.dropoff, scheduledFor: r.scheduledFor.toISOString(), status: r.status, notes: r.notes, cancelReason: r.cancelReason, cancelledByName: r.cancelledByName,
   createdAt: r.createdAt.toISOString(), pickupLat: r.pickupLat, pickupLng: r.pickupLng, dropoffLat: r.dropoffLat, dropoffLng: r.dropoffLng, hasOtp: r.hasOtp,
   passengers: r.passengers, tripType: r.tripType, endsAt: r.endsAt ? r.endsAt.toISOString() : null, stops: r.stops,
+  driverId: r.driverId ?? null, vehicleId: r.vehicleId ?? null,
   ...(r.otp !== undefined ? { otp: r.otp } : {}),
 });
 

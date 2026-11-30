@@ -100,7 +100,7 @@ export function AssignedList({ rides, preview = false }: { rides: RideView[]; pr
     return (
       <div className="flex flex-col items-center gap-3 rounded-xl bg-white px-6 py-10 text-center shadow-sm" data-empty-assigned>
         <span className="inline-flex h-14 w-14 items-center justify-center rounded-full bg-[#f0f2f5] text-muted"><Inbox size={26} aria-hidden /></span>
-        <p className="max-w-xs text-base text-muted">No passengers assigned right now. You will get a notification when the office assigns one.</p>
+        <p className="max-w-xs text-base text-muted">No passengers assigned right now. Keep this app open: a new ride shows up here by itself, with a chime.</p>
       </div>
     );
   }

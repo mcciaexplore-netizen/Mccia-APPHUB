@@ -5,7 +5,7 @@ import { writeCabAudit } from "./audit";
 import type { RideStatus } from "./cabs.manifest";
 import { CabsError } from "./errors";
 import type { CabUser } from "./host-adapter";
-import { driverPerson, rideAssigned, rideCancelledByAdmin, rideCompleted, rideReceived } from "./notify";
+import { driverPerson, rideAssigned, rideCancelledByAdmin, rideCompleted, rideReassigned, rideReceived } from "./notify";
 import { newOtp } from "./otp";
 import { OTP_MAX_ATTEMPTS, num } from "./otp-rules";
 import type { RideInput } from "./validation";
@@ -167,7 +167,7 @@ export async function assignRide(id: string, input: { driverId: string; vehicleI
       update cab_rides set status = 'assigned', driver_id = (select id from d), vehicle_id = (select id from v),
         driver_name = (select name from d), vehicle_plate = (select number_plate from v), assigned_at = now(), updated_at = now()
       where id = ${id} and status = 'pending' and exists (select 1 from d) and exists (select 1 from v)
-      returning id, requested_by_id, requested_by_email, pickup, dropoff, scheduled_for),
+      returning id, requested_by_id, requested_by_email, requested_by_name, pickup, dropoff, scheduled_for, passengers),
     otp as (
       insert into cab_ride_otps (ride_id, otp, expires_at)
       select id, ${newOtp()}, greatest(scheduled_for + interval '2 hours', now() + interval '2 hours') from r
@@ -194,8 +194,69 @@ export async function assignRide(id: string, input: { driverId: string; vehicleI
   }
   const ride = { id, pickup: String(row.pickup), dropoff: String(row.dropoff), scheduledFor: new Date(row.scheduled_for as string) };
   await writeCabAudit(actor, "ride_assigned", { rideId: id, subject: subject(ride), details: { driver: row.driver_name, vehicle: row.number_plate } });
-  await rideAssigned(ride, { userId: String(row.requested_by_id), email: String(row.requested_by_email) },
-    { ...(await driverPerson((row.driver_email as string | null) ?? null)), name: String(row.driver_name) }, { plate: String(row.number_plate), model: String(row.model) });
+  await rideAssigned(ride, { userId: String(row.requested_by_id), email: String(row.requested_by_email), name: String(row.requested_by_name) },
+    { ...(await driverPerson((row.driver_email as string | null) ?? null)), name: String(row.driver_name) }, { plate: String(row.number_plate), model: String(row.model) },
+    Number(row.passengers ?? 1));
+}
+
+/**
+ * Changes the driver and/or vehicle of an assigned ride (not yet picked up), in ONE statement, with the same checks as assigning: a NEW
+ * driver must be available, and the driver and vehicle must be free within 2 hours of this ride (this ride itself does not count), the
+ * vehicle active with a seat for every passenger. Keeping the same driver skips the availability check (they already have the ride). The
+ * rider's OTP stays the same. Told: the rider (new driver or car), the old driver (taken off) and the new driver (a new ride).
+ */
+export async function reassignRide(id: string, input: { driverId: string; vehicleId: string }, actor: Actor): Promise<void> {
+  const [row] = rows<Record<string, unknown>>(await db.execute(sql`
+    with ${RIDE_SPAN(id)},
+    old as (select driver_id, driver_name, vehicle_id, vehicle_plate from cab_rides where id = ${id}),
+    d as (select id, name, email from cab_drivers where id = ${input.driverId}
+      and (is_available or id = (select driver_id from old)) and not ${busyFor("driver_id", sql`${input.driverId}::uuid`)}),
+    v as (select id, number_plate, model from cab_vehicles where id = ${input.vehicleId} and is_active and capacity >= (select passengers from cab_rides where id = ${id})
+      and not ${busyFor("vehicle_id", sql`${input.vehicleId}::uuid`)}),
+    r as (
+      update cab_rides set driver_id = (select id from d), vehicle_id = (select id from v),
+        driver_name = (select name from d), vehicle_plate = (select number_plate from v), updated_at = now()
+      where id = ${id} and status = 'assigned' and exists (select 1 from d) and exists (select 1 from v)
+        and (driver_id is distinct from ${input.driverId}::uuid or vehicle_id is distinct from ${input.vehicleId}::uuid)
+      returning id, requested_by_id, requested_by_email, requested_by_name, pickup, dropoff, scheduled_for, passengers)
+    select r.*, d.name as driver_name, d.email as driver_email, v.number_plate, v.model,
+      old.driver_id as old_driver_id, old.driver_name as old_driver_name, old.vehicle_plate as old_plate,
+      (select email from cab_drivers where id = old.driver_id) as old_driver_email
+    from r, d, v, old`));
+  if (!row) {
+    const [state] = rows<{ status: string | null; same: boolean | null; driver: boolean | null; available: boolean | null; current: boolean | null; vehicle: boolean | null;
+      active: boolean | null; seats: number | null; passengers: number | null; driver_busy: boolean | null; vehicle_busy: boolean | null }>(await db.execute(sql`
+      with ${RIDE_SPAN(id)}
+      select (select status::text from cab_rides where id = ${id}) as status, (select passengers from cab_rides where id = ${id}) as passengers,
+        (select driver_id = ${input.driverId}::uuid and vehicle_id = ${input.vehicleId}::uuid from cab_rides where id = ${id}) as same,
+        (select driver_id = ${input.driverId}::uuid from cab_rides where id = ${id}) as current,
+        ${busyFor("driver_id", sql`${input.driverId}::uuid`)} as driver_busy, ${busyFor("vehicle_id", sql`${input.vehicleId}::uuid`)} as vehicle_busy,
+        (select capacity from cab_vehicles where id = ${input.vehicleId}) as seats,
+        exists (select 1 from cab_drivers where id = ${input.driverId}) as driver, (select is_available from cab_drivers where id = ${input.driverId}) as available,
+        exists (select 1 from cab_vehicles where id = ${input.vehicleId}) as vehicle, (select is_active from cab_vehicles where id = ${input.vehicleId}) as active`));
+    if (!state.status) throw new CabsError("That ride no longer exists. Reload and try again.", 404);
+    if (state.status !== "assigned") {
+      throw new CabsError(state.status === "pending" ? "This ride has no driver yet: use Assign." : `This ride is ${state.status.replace("_", " ")}, so it can't be reassigned now.`, 409);
+    }
+    if (state.same) throw new CabsError("That is the driver and vehicle the ride already has. Choose another driver or vehicle.", 409);
+    if (!state.driver) throw new CabsError("That driver no longer exists. Reload and try again.", 404);
+    if (!state.available && !state.current) throw new CabsError("Driver not available. Choose another driver.", 409);
+    if (state.driver_busy) throw new CabsError("Driver already has a ride at this time", 409);
+    if (!state.vehicle) throw new CabsError("That vehicle no longer exists. Reload and try again.", 404);
+    if (!state.active) throw new CabsError("Vehicle inactive. Choose an active vehicle.", 409);
+    if (state.vehicle_busy) throw new CabsError("Vehicle already assigned at this time", 409);
+    throw new CabsError(`That vehicle has ${state.seats} seats and this ride is for ${state.passengers} people. Choose a bigger one.`, 409);
+  }
+  const ride = { id, pickup: String(row.pickup), dropoff: String(row.dropoff), scheduledFor: new Date(row.scheduled_for as string) };
+  const driverChanged = String(row.old_driver_id) !== input.driverId;
+  await writeCabAudit(actor, "ride_reassigned", {
+    rideId: id, subject: subject(ride),
+    details: { driver: { from: row.old_driver_name, to: row.driver_name }, vehicle: { from: row.old_plate, to: row.number_plate } },
+  });
+  const newDriver = { ...(await driverPerson((row.driver_email as string | null) ?? null)), name: String(row.driver_name) };
+  const oldDriver = driverChanged ? await driverPerson((row.old_driver_email as string | null) ?? null) : null;
+  await rideReassigned(ride, { userId: String(row.requested_by_id), email: String(row.requested_by_email), name: String(row.requested_by_name) },
+    { driverChanged, newDriver, oldDriver, vehicle: { plate: String(row.number_plate), model: String(row.model) }, passengers: Number(row.passengers ?? 1) });
 }
 
 /** The assigned driver sets off, for a ride with no OTP (assigned before OTPs existed). Only their own ride, only from assigned. */
@@ -293,6 +354,15 @@ export async function myRideStatuses(userId: string): Promise<{ id: string; stat
     select id, status::text as status, pickup, dropoff, driver_name, vehicle_plate from cab_rides
     where requested_by_id = ${userId} and created_at > now() - interval '30 days' order by created_at desc limit 50`)).map((x) => ({
     id: String(x.id), status: x.status as RideStatus, pickup: String(x.pickup), dropoff: String(x.dropoff), driverName: (x.driver_name as string) ?? null, vehiclePlate: (x.vehicle_plate as string) ?? null,
+  }));
+}
+
+/** A driver's rides still to do (assigned or under way): what the driver app checks every 30 seconds for new ones. */
+export async function driverOpenRides(driverId: string): Promise<{ id: string; status: RideStatus; pickup: string; dropoff: string; scheduledFor: string }[]> {
+  return rows<Record<string, unknown>>(await db.execute(sql`
+    select id, status::text as status, pickup, dropoff, scheduled_for from cab_rides
+    where driver_id = ${driverId} and status in ('assigned', 'in_progress') order by scheduled_for asc limit 100`)).map((x) => ({
+    id: String(x.id), status: x.status as RideStatus, pickup: String(x.pickup), dropoff: String(x.dropoff), scheduledFor: new Date(x.scheduled_for as string).toISOString(),
   }));
 }
 
