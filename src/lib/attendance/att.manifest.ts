@@ -74,7 +74,6 @@ export const ATT_NAV: Record<AttSection, { title: string; items: AttNavItem[] }>
       { label: "Leave Tracker", href: "/attendance/admin/leave", icon: "leave" },
       { label: "Time Tracker", href: "/attendance/admin/time", icon: "time" },
       { label: "Reports", href: "/attendance/admin/reports", icon: "reports" },
-      { label: "Recruitment", href: "/attendance/admin/recruitment-overview", icon: "people" },
       { label: "Settings", href: "/attendance/admin/settings", icon: "settings" },
       { label: "My Attendance", href: "/attendance", icon: "back" },
     ],

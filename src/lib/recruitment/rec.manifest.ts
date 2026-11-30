@@ -49,11 +49,15 @@ export const FIELD_TYPE_LABEL: Record<FieldType, string> = {
 export const scoreTone = (score: number | null | undefined): "green" | "amber" | "red" | "neutral" =>
   score == null ? "neutral" : score > 70 ? "green" : score >= 40 ? "amber" : "red";
 
+/**
+ * The one Recruitment sidebar, on every /recruitment page: the Staff group for everyone, the Admin group under it for recruiters (Settings
+ * for global admins only). Everything stays under /recruitment.
+ */
 export type RecNavItem = { label: string; href: string; globalOnly?: boolean };
 export const REC_NAV: { staff: RecNavItem[]; admin: RecNavItem[] } = {
   staff: [
-    { label: "Open jobs", href: "/recruitment" },
-    { label: "My applications", href: "/recruitment/my-applications" },
+    { label: "Open Jobs", href: "/recruitment" },
+    { label: "My Applications", href: "/recruitment/my-applications" },
   ],
   admin: [
     { label: "Dashboard", href: "/recruitment/admin" },

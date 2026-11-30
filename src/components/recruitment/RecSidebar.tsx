@@ -3,32 +3,50 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { HubBackLink } from "@/components/BackLink";
-import { REC_NAV } from "@/lib/recruitment/rec.manifest";
+import { REC_NAV, type RecNavItem } from "@/lib/recruitment/rec.manifest";
 
 const row = (active: boolean) =>
-  `flex min-h-10 items-center gap-2 border-l-2 pl-4 pr-3 text-sm font-semibold transition-colors ${active ? "border-primary bg-blue-tint text-primary" : "border-transparent text-ink hover:bg-alt"}`;
+  `flex min-h-10 items-center gap-2 border-l-2 pl-6 pr-3 text-sm font-semibold transition-colors ${active ? "border-primary bg-blue-tint text-primary" : "border-transparent text-ink hover:bg-alt"}`;
 
-/** Recruitment's sidebar: back to the hub, the section's pages; staff see a link to the admin side when they recruit, and the other way. */
-export function RecSidebar({ section, global, recruiter }: { section: "staff" | "admin"; global: boolean; recruiter: boolean }) {
+/** The current page: an exact match, or a page under it (a job under Open Jobs, a candidate under Candidates). Home pages match exactly. */
+function isActive(pathname: string, href: string): boolean {
+  if (href === "/recruitment") return pathname === "/recruitment" || pathname.startsWith("/recruitment/jobs/");
+  if (href === "/recruitment/admin") return pathname === "/recruitment/admin";
+  return pathname === href || pathname.startsWith(`${href}/`);
+}
+
+function Group({ title, items, pathname }: { title: string; items: RecNavItem[]; pathname: string }) {
+  return (
+    <div className="pt-2">
+      <p className="px-4 pb-1 text-[0.62rem] font-bold uppercase tracking-widest text-subtle">{title}</p>
+      <ul>
+        {items.map((i) => {
+          const on = isActive(pathname, i.href);
+          return (
+            <li key={i.href}>
+              <Link href={i.href} aria-current={on ? "page" : undefined} className={row(on)}>
+                <span className="flex-1 py-2">{i.label}</span>
+              </Link>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
+/**
+ * Recruitment's one sidebar, the same on every /recruitment page: Staff (Open Jobs, My Applications) for everyone, and Admin (Dashboard to
+ * Settings) under it for recruiters; Settings for global admins only.
+ */
+export function RecSidebar({ global, recruiter }: { global: boolean; recruiter: boolean }) {
   const pathname = usePathname();
-  const items = REC_NAV[section].filter((i) => !i.globalOnly || global);
-  const home = items[0].href;
-  const active = (href: string) => pathname === href || (href !== home && pathname.startsWith(`${href}/`)) || (href === "/recruitment" && pathname.startsWith("/recruitment/jobs"));
   return (
     <nav aria-label="Recruitment" className="rounded-[12px] border border-line bg-white py-3">
       <HubBackLink />
-      <p className="px-4 pb-2 text-[0.66rem] font-bold uppercase tracking-widest text-subtle">{section === "admin" ? "Recruitment Admin" : "Recruitment"}</p>
-      <ul>
-        {items.map((i) => (
-          <li key={i.href}>
-            <Link href={i.href} aria-current={active(i.href) ? "page" : undefined} className={row(active(i.href))}>
-              <span className="flex-1 py-2">{i.label}</span>
-            </Link>
-          </li>
-        ))}
-        {section === "staff" && recruiter && <li><Link href="/recruitment/admin" className={row(false)}><span className="flex-1 py-2">Recruitment Admin</span></Link></li>}
-        {section === "admin" && <li><Link href="/recruitment" className={row(false)}><span className="flex-1 py-2">Jobs board (staff view)</span></Link></li>}
-      </ul>
+      <p className="px-4 pt-1 text-[0.7rem] font-bold uppercase tracking-widest text-ink">Recruitment</p>
+      <Group title="Staff" items={REC_NAV.staff} pathname={pathname} />
+      {recruiter && <Group title="Admin" items={REC_NAV.admin.filter((i) => !i.globalOnly || global)} pathname={pathname} />}
     </nav>
   );
 }
