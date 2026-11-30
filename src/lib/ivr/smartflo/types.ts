@@ -63,7 +63,8 @@ export interface SmartfloProvider {
   readonly mode: "live" | "mock";
   testConnection(): Promise<{ ok: true; agents: number; note?: string } | { ok: false; error: string }>;
   listAgents(): Promise<SfAgent[]>;
-  listCalls(range: { from: Date; to: Date }): Promise<SfCall[]>;
+  /** `deadline` (epoch ms): how long a 429 may be waited out; without it a 429 is not retried. */
+  listCalls(range: { from: Date; to: Date }, opts?: { deadline?: number }): Promise<SfCall[]>;
   liveCalls(): Promise<SfLiveCall[]>;
   /** Legacy "Click to Call Support" (per-agent key, rings the customer first). Kept as a fallback. */
   clickToCall(input: ClickToCallInput): Promise<{ refId: string }>;
@@ -76,5 +77,12 @@ export class SmartfloError extends Error {
     public status?: number,
   ) {
     super(message);
+  }
+}
+
+/** Smartflo answered 429 (Too Many Requests) and kept doing so: nothing should ask it again before `retryAt`. */
+export class SmartfloRateLimitError extends SmartfloError {
+  constructor(public retryAt: Date) {
+    super(`Smartflo rate limit (429): paused until ${retryAt.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Kolkata" })}`, 429);
   }
 }

@@ -50,7 +50,7 @@ export async function saveMembershipLines(lines: string[]): Promise<void> {
  * which keeps the Neon database asleep overnight. The daily cron still reconciles everything.
  */
 export type AutoSyncConfig = { enabled: boolean; startHour: number; endHour: number; minGapSec: number };
-export const DEFAULT_AUTOSYNC: AutoSyncConfig = { enabled: true, startHour: 8, endHour: 21, minGapSec: 60 };
+export const DEFAULT_AUTOSYNC: AutoSyncConfig = { enabled: true, startHour: 8, endHour: 21, minGapSec: 300 };
 
 export async function getAutoSyncConfig(): Promise<AutoSyncConfig> {
   const [row] = await db.select().from(appSettings).where(eq(appSettings.key, "autosync")).limit(1);
@@ -62,7 +62,7 @@ export async function getAutoSyncConfig(): Promise<AutoSyncConfig> {
     enabled: typeof v.enabled === "boolean" ? v.enabled : DEFAULT_AUTOSYNC.enabled,
     startHour,
     endHour: Math.max(startHour + 1, clamp(v.endHour, 1, 24, DEFAULT_AUTOSYNC.endHour)),
-    minGapSec: clamp(v.minGapSec, 30, 3600, DEFAULT_AUTOSYNC.minGapSec),
+    minGapSec: clamp(v.minGapSec, 300, 3600, DEFAULT_AUTOSYNC.minGapSec),
   };
 }
 

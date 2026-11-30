@@ -175,7 +175,7 @@ export async function syncNow(hours: number): Promise<ActionResult> {
           : "";
     return {
       ok: true,
-      message: `Fetched ${fetched} calls: kept ${upserted} for Membership (${newLeads} new members), ignored ${skipped} that belong to other departments. ${r.agents.mapped} of ${r.agents.agents} agents are mapped.${why}`,
+      message: `Fetched ${fetched} calls: kept ${upserted} for Membership (${newLeads} new members), ignored ${skipped} that belong to other departments. ${r.agents.mapped} of ${r.agents.agents} agents are mapped.${why}${r.complete ? "" : " The period was too long to fetch in one go; the automatic sync fills in the rest."}`,
     };
   } catch (e) {
     return fail(e);
@@ -207,7 +207,7 @@ const autoSyncSchema = z.object({
   enabled: z.boolean(),
   startHour: z.number().int().min(0).max(23),
   endHour: z.number().int().min(1).max(24),
-  minGapSec: z.number().int().min(30).max(3600),
+  minGapSec: z.number().int().min(300).max(3600),
 });
 
 /** Automatic call sync: on/off, the IST working hours it runs in, and the minimum gap between runs. */

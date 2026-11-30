@@ -101,7 +101,7 @@ export class MockSmartflo implements SmartfloProvider {
     return MOCK_AGENTS;
   }
 
-  async listCalls({ from, to }: { from: Date; to: Date }): Promise<SfCall[]> {
+  async listCalls({ from, to }: { from: Date; to: Date }, _opts?: { deadline?: number }): Promise<SfCall[]> {
     const now = Date.now();
     const out: SfCall[] = [];
     for (let d = dayStartIst(from.getTime()); d < to.getTime(); d += DAY) {

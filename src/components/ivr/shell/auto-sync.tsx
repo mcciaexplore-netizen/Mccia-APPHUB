@@ -7,8 +7,8 @@ import { cx as clsx } from "@/lib/ivr/cx";
 
 type Tick =
   | { ran: true; ok: true; fetched: number; upserted: number; newLeads: number; lastSyncAt: string; behindUntil?: string }
-  | { ran: true; ok: false; error: string; lastSyncAt: string | null }
-  | { ran: false; reason: string; lastSyncAt: string | null };
+  | { ran: true; ok: false; error: string; lastSyncAt: string | null; retryAt?: string }
+  | { ran: false; reason: string; lastSyncAt: string | null; retryAt?: string };
 
 const BEAT_MS = 60_000;
 const SLOW_MS = 10 * 60_000;
@@ -42,6 +42,8 @@ export function AutoSync({ initialLastSyncAt, scope = "own" }: { initialLastSync
   /** While a long gap is being caught up: the time the calls are fetched up to so far. */
   const [behind, setBehind] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  /** Smartflo has rate-limited the sync: it starts again by itself at this time. */
+  const [pausedTo, setPausedTo] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const busy = useRef(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -66,6 +68,7 @@ export function AutoSync({ initialLastSyncAt, scope = "own" }: { initialLastSync
         if (t.ran && t.ok) {
           setState("idle");
           setError(null);
+          setPausedTo(null);
           setBehind(t.behindUntil ?? null);
           if (t.upserted > 0) {
             router.refresh();
@@ -74,6 +77,11 @@ export function AutoSync({ initialLastSyncAt, scope = "own" }: { initialLastSync
         } else if (t.ran) {
           setState("error");
           setError(t.error);
+          setPausedTo(t.retryAt ?? null);
+        } else if (t.reason === "rate_limited") {
+          setState("error");
+          setPausedTo(t.retryAt ?? null);
+          next = SLOW_MS;
         } else {
           setState(t.reason === "after_hours" || t.reason === "disabled" ? "off" : "idle");
           quiet.current = t.reason === "after_hours" || t.reason === "disabled";
@@ -153,7 +161,9 @@ export function AutoSync({ initialLastSyncAt, scope = "own" }: { initialLastSync
   }, [router, scope]);
 
   const label =
-    state === "error"
+    state === "error" && pausedTo
+      ? `Smartflo is busy: sync resumes at ${new Date(pausedTo).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Kolkata" })}`
+      : state === "error"
       ? "Sync problem, retrying"
       : state === "busy"
         ? "Syncing calls…"

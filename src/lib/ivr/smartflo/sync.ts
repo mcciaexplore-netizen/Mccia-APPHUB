@@ -9,7 +9,8 @@ import { getAutoSyncConfig, lineKey } from "@/lib/ivr/settings";
 import { getSmartflo } from "./index";
 import { ingestCalls } from "./ingest";
 import { normalizeWebhook, webhookEvent } from "./normalize";
-import type { SfCall, SfLiveCall } from "./types";
+import { SmartfloRateLimitError, type SfCall, type SfLiveCall } from "./types";
+import { pauseSmartflo, smartfloPausedUntil } from "./live";
 
 /** Make sure the organisation connection row exists (mock mode has no credentials to store). */
 export async function ensureOrgIntegration() {
@@ -178,29 +179,80 @@ async function currentAgentCounts(): Promise<{ agents: number; mapped: number }>
   return { agents: rows.length, mapped: rows.filter((r) => r.mapped).length };
 }
 
-export async function syncCalls(range: { from: Date; to: Date }) {
+export async function syncCalls(range: { from: Date; to: Date }, opts: { deadline?: number } = {}) {
   const sf = await getSmartflo();
-  const list = await sf.listCalls(range);
+  const list = await sf.listCalls(range, opts);
   return { fetched: list.length, ...(await ingestCalls(list, "sync")) };
 }
 
+// ---- Rate limiting ----------------------------------------------------------------------------------------------------------
+// Smartflo answers 429 when asked too often (the account is shared with other departments, who use the same API). A 429 that could not
+// be waited out pauses every sync, on every instance, until the time it gave: kept on the integration row as rateLimitedUntil.
+
+const CHUNK_PAUSE_MS = 5_000;
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+function pausedUntil(meta: Record<string, unknown> | null | undefined): Date | null {
+  const v = typeof meta?.rateLimitedUntil === "string" ? new Date(meta.rateLimitedUntil) : null;
+  return v && !Number.isNaN(v.getTime()) && v.getTime() > Date.now() ? v : null;
+}
+
+async function saveRateLimit(orgId: string, e: SmartfloRateLimitError) {
+  pauseSmartflo(e.retryAt);
+  await db
+    .update(integrations)
+    .set({
+      lastError: e.message,
+      status: "error",
+      updatedAt: new Date(),
+      meta: sql`${integrations.meta} || ${JSON.stringify({ syncLockUntil: null, rateLimitedUntil: e.retryAt.toISOString() })}::jsonb`,
+    })
+    .where(eq(integrations.id, orgId));
+  console.warn(`[ivr sync] ${e.message}`);
+}
+
 /**
- * Scheduled reconcile. Re-pulls the last `hours` so webhooks that never arrived are repaired.
+ * Scheduled reconcile. Re-pulls the last `hours` so webhooks that never arrived are repaired, in 2-hour pieces with a pause between
+ * them, stopping when its time is up or Smartflo rate-limits it (the incremental sync fills anything left).
  * The agent list is NOT fetched here once Membership agents are linked: it rarely changes and it is a whole-account request.
  */
-export async function runSync(opts: { hours?: number } = {}) {
+export async function runSync(opts: { hours?: number; budgetMs?: number } = {}) {
   const hours = opts.hours ?? 48;
+  const startedAt = Date.now();
+  const deadline = startedAt + (opts.budgetMs ?? 250_000);
+  const org = await ensureOrgIntegration();
+  const paused = pausedUntil(org?.meta);
+  if (paused) return { ok: false as const, error: `Smartflo rate limit: paused until ${paused.toISOString()}` };
   try {
     const linked = await db.select({ id: smartfloAgents.id }).from(smartfloAgents).where(isNotNull(smartfloAgents.mappedUserId)).limit(1);
     const agents = linked.length
       ? await currentAgentCounts()
       : await syncAgents();
-    const to = new Date(Date.now() + 3600_000);
-    const from = new Date(Date.now() - hours * 3600_000);
-    const callsRes = await syncCalls({ from, to });
+    const end = startedAt + 3600_000;
+    const calls = { fetched: 0, upserted: 0, newLeads: 0, skipped: 0 };
+    let from = startedAt - hours * 3600_000;
+    let complete = true;
+    while (from < end) {
+      if (Date.now() > deadline - 45_000) {
+        complete = false;
+        break;
+      }
+      const to = Math.min(end, from + MAX_WINDOW_MS);
+      const r = await syncCalls({ from: new Date(from), to: new Date(to) }, { deadline });
+      calls.fetched += r.fetched;
+      calls.upserted += r.upserted;
+      calls.newLeads += r.newLeads;
+      calls.skipped += r.skipped;
+      from = to;
+      if (from < end) await sleep(CHUNK_PAUSE_MS);
+    }
     await touchOrg({ lastSyncAt: new Date(), lastError: null, status: "connected" });
-    return { ok: true as const, agents, calls: callsRes };
+    return { ok: true as const, agents, calls, complete };
   } catch (e) {
+    if (e instanceof SmartfloRateLimitError && org) {
+      await saveRateLimit(org.id, e);
+      return { ok: false as const, error: e.message };
+    }
     const message = e instanceof Error ? e.message : "Sync failed";
     await touchOrg({ lastError: message, status: "error" });
     return { ok: false as const, error: message };
@@ -208,26 +260,28 @@ export async function runSync(opts: { hours?: number } = {}) {
 }
 
 // ---- Automatic incremental sync ------------------------------------------------------------------------------------------
-// Each run asks Smartflo only for calls since the last successful run (minus an overlap, because a call shows up in the
-// records after it ends and may still be updating, e.g. its recording). The window is small, so a run is usually one request.
+// Each run asks Smartflo for calls since the last saved cursor (minus an overlap, because a call shows up in the records after it ends
+// and may still be updating, e.g. its recording), in pieces of at most MAX_WINDOW_MS with a pause between them, saving the cursor after
+// each piece. A long gap is caught up over several runs; a run never asks for more than fits in its time.
 
 const OVERLAP_MS = 45 * 60_000;
 const FIRST_RUN_HOURS = 48;
-const LOCK_MS = 4 * 60_000;
+/** A run's own time limit, inside the route's maxDuration (300 s), so it always saves before the platform would stop it. */
+const RUN_BUDGET_MS = 240_000;
+const LOCK_MS = 6 * 60_000;
 /**
- * The most one run asks Smartflo for. The account is shared with other departments, so a long gap (a weekend, a week nobody opened the
- * CRM) is thousands of calls: asked for in one go it ran past the function's time limit, was killed before it could save, and the next
- * run asked for the same, growing, window again, so syncing stopped for good. Now a run takes at most this much and moves the cursor
- * to its end, and the following runs catch up piece by piece.
+ * The most one request window asks Smartflo for. The account is shared with other departments, so a long window is thousands of calls
+ * and many pages; 2 hours keeps each piece to a few requests.
  */
-const MAX_WINDOW_MS = 12 * 3600_000;
+const MAX_WINDOW_MS = 2 * 3600_000;
 
 export type TickResult =
   | { ran: true; ok: true; fetched: number; upserted: number; newLeads: number; lastSyncAt: string; behindUntil?: string }
-  | { ran: true; ok: false; error: string; lastSyncAt: string | null }
-  | { ran: false; reason: "disabled" | "after_hours" | "fresh" | "busy" | "not_connected"; lastSyncAt: string | null };
+  | { ran: true; ok: false; error: string; lastSyncAt: string | null; retryAt?: string }
+  | { ran: false; reason: "disabled" | "after_hours" | "fresh" | "busy" | "not_connected"; lastSyncAt: string | null }
+  | { ran: false; reason: "rate_limited"; retryAt: string; lastSyncAt: string | null };
 
-// Calls already handled by this server instance, so the overlap window is not re-processed every minute. Calls that belong to
+// Calls already handled by this server instance, so the overlap window is not re-processed every run. Calls that belong to
 // other departments are included: they are fetched every time but cheap to skip. A cold instance simply processes them once.
 const seen = globalThis as unknown as { __seenCalls?: Map<string, string>; __lastTickAt?: number; __gapMs?: number; __lastSyncAt?: string };
 const signature = (c: SfCall) => `${c.status}|${c.endedAt?.getTime() ?? ""}|${c.durationSec}|${c.answeredSec}|${c.recordingUrl ?? ""}`;
@@ -246,12 +300,14 @@ function remember(list: SfCall[]) {
 const istHour = (d: Date) => new Date(d.getTime() + 5.5 * 3600_000).getUTCHours();
 
 /**
- * Cheap, safe to call as often as you like (every open browser tab does): it returns at once when a sync ran recently, when
- * another instance is already syncing, or outside working hours. `force` skips the freshness and working-hours checks.
+ * Cheap, safe to call as often as you like (every open browser tab does): it returns at once when a run started recently (the minimum
+ * gap, 5 minutes by default, counts from the last ATTEMPT, so failures do not retry every minute), when another instance is already
+ * syncing, while Smartflo has rate-limited us, or outside working hours. `force` skips the gap and working-hours checks, never the
+ * rate-limit pause.
  */
 export async function runIncrementalSync(opts: { force?: boolean } = {}): Promise<TickResult> {
-  // No database round trip at all when this instance has just synced (the common case with many tabs open).
-  if (!opts.force && seen.__lastTickAt && Date.now() - seen.__lastTickAt < (seen.__gapMs ?? 60_000)) {
+  // No database round trip at all when this instance has just run (the common case with many tabs open).
+  if (!opts.force && seen.__lastTickAt && Date.now() - seen.__lastTickAt < (seen.__gapMs ?? 300_000)) {
     return { ran: false, reason: "fresh", lastSyncAt: seen.__lastSyncAt ?? null };
   }
   const cfg = await getAutoSyncConfig();
@@ -259,6 +315,11 @@ export async function runIncrementalSync(opts: { force?: boolean } = {}): Promis
   const org = await ensureOrgIntegration();
   const lastSyncAt = org?.lastSyncAt?.toISOString() ?? null;
   if (!org || (env.smartfloMode === "live" && !org.encryptedSecret)) return { ran: false, reason: "not_connected", lastSyncAt };
+  const paused = pausedUntil(org.meta);
+  if (paused) {
+    pauseSmartflo(paused);
+    return { ran: false, reason: "rate_limited", retryAt: paused.toISOString(), lastSyncAt };
+  }
   if (!opts.force) {
     if (!cfg.enabled) return { ran: false, reason: "disabled", lastSyncAt };
     const h = istHour(new Date());
@@ -267,8 +328,9 @@ export async function runIncrementalSync(opts: { force?: boolean } = {}): Promis
 
   // Take the lease and enforce the minimum gap in ONE statement, so tabs and schedulers running at once cannot sync twice.
   const startedAt = new Date();
-  const patch = JSON.stringify({ syncLockUntil: new Date(startedAt.getTime() + LOCK_MS).toISOString() });
-  const gap = opts.force ? sql`true` : sql`(${integrations.lastSyncAt} is null or ${integrations.lastSyncAt} < now() - make_interval(secs => ${cfg.minGapSec}))`;
+  const patch = JSON.stringify({ syncLockUntil: new Date(startedAt.getTime() + LOCK_MS).toISOString(), lastAttemptAt: startedAt.toISOString() });
+  const lastRun = sql`coalesce((${integrations.meta}->>'lastAttemptAt')::timestamptz, ${integrations.lastSyncAt})`;
+  const gap = opts.force ? sql`true` : sql`(${lastRun} is null or ${lastRun} < now() - make_interval(secs => ${cfg.minGapSec}))`;
   const claimed = await db
     .update(integrations)
     .set({ meta: sql`${integrations.meta} || ${patch}::jsonb` })
@@ -285,56 +347,79 @@ export async function runIncrementalSync(opts: { force?: boolean } = {}): Promis
     return { ran: false, reason: fresh, lastSyncAt };
   }
   seen.__lastTickAt = Date.now();
+  const deadline = startedAt.getTime() + RUN_BUDGET_MS;
 
-  const release = (extra: Record<string, unknown> = {}) =>
-    db
-      .update(integrations)
-      .set({ meta: sql`${integrations.meta} || ${JSON.stringify({ syncLockUntil: null, ...extra })}::jsonb` })
-      .where(eq(integrations.id, org.id));
-
-  try {
-    const cursor = typeof org.meta?.syncCursor === "string" ? new Date(org.meta.syncCursor) : null;
-    const base = cursor && !Number.isNaN(cursor.getTime()) ? cursor.getTime() - OVERLAP_MS : startedAt.getTime() - FIRST_RUN_HOURS * 3600_000;
-    const from = new Date(Math.max(base, startedAt.getTime() - 90 * 24 * 3600_000));
-    const latest = new Date(startedAt.getTime() + 3600_000);
-    const to = new Date(Math.min(latest.getTime(), from.getTime() + MAX_WINDOW_MS));
-    const behind = to.getTime() < latest.getTime();
-    const list = await (await getSmartflo()).listCalls({ from, to });
-    const changed = onlyChanged(list);
-    const res = await ingestCalls(changed, "sync");
-    remember(list);
+  const saveProgress = (cursor: Date, extra: Record<string, unknown>) => {
     const done = new Date();
-    await db
+    seen.__lastSyncAt = done.toISOString();
+    return db
       .update(integrations)
       .set({
         lastSyncAt: done,
         lastError: null,
         status: "connected",
         updatedAt: done,
-        meta: sql`${integrations.meta} || ${JSON.stringify({
-          syncLockUntil: null,
-          syncCursor: (behind ? to : startedAt).toISOString(),
-          lastTick: { at: done.toISOString(), fetched: list.length, upserted: res.upserted, newLeads: res.newLeads, ms: done.getTime() - startedAt.getTime(), behind },
-        })}::jsonb`,
+        meta: sql`${integrations.meta} || ${JSON.stringify({ syncCursor: cursor.toISOString(), rateLimitedUntil: null, ...extra })}::jsonb`,
       })
       .where(eq(integrations.id, org.id));
-    seen.__lastSyncAt = done.toISOString();
+  };
+
+  const totals = { fetched: 0, upserted: 0, newLeads: 0 };
+  let saved = false;
+  try {
+    const sf = await getSmartflo();
+    const cursor = typeof org.meta?.syncCursor === "string" ? new Date(org.meta.syncCursor) : null;
+    const base = cursor && !Number.isNaN(cursor.getTime()) ? cursor.getTime() - OVERLAP_MS : startedAt.getTime() - FIRST_RUN_HOURS * 3600_000;
+    let from = Math.max(base, startedAt.getTime() - 90 * 24 * 3600_000);
+    const latest = startedAt.getTime() + 3600_000;
+    let behind = true;
+    for (let piece = 0; ; piece++) {
+      // Each piece needs time for a few pages; stop early rather than be cut off mid-piece.
+      if (piece > 0 && Date.now() > deadline - 60_000) break;
+      const to = Math.min(latest, from + MAX_WINDOW_MS);
+      const list = await sf.listCalls({ from: new Date(from), to: new Date(to) }, { deadline });
+      const res = await ingestCalls(onlyChanged(list), "sync");
+      remember(list);
+      totals.fetched += list.length;
+      totals.upserted += res.upserted;
+      totals.newLeads += res.newLeads;
+      behind = to < latest;
+      // The cursor is where the next piece starts: the piece's end, or the start of this run once caught up (the overlap re-reads it).
+      await saveProgress(behind ? new Date(to) : startedAt, {});
+      saved = true;
+      if (!behind) break;
+      from = to;
+      await sleep(CHUNK_PAUSE_MS);
+    }
+    const done = new Date();
+    await release(org.id, {
+      lastTick: { at: done.toISOString(), ...totals, ms: done.getTime() - startedAt.getTime(), behind },
+    });
     return {
       ran: true,
       ok: true,
-      fetched: list.length,
-      upserted: res.upserted,
-      newLeads: res.newLeads,
+      ...totals,
       lastSyncAt: done.toISOString(),
-      ...(behind ? { behindUntil: to.toISOString() } : {}),
+      ...(behind ? { behindUntil: new Date(from).toISOString() } : {}),
     };
   } catch (e) {
+    // Pieces already done stay saved; the next run starts after the last one.
+    if (e instanceof SmartfloRateLimitError) {
+      await saveRateLimit(org.id, e);
+      return { ran: true, ok: false, error: e.message, retryAt: e.retryAt.toISOString(), lastSyncAt: saved ? seen.__lastSyncAt ?? lastSyncAt : lastSyncAt };
+    }
     const message = e instanceof Error ? e.message : "Sync failed";
-    // The cursor is not advanced, so the next run covers the same window again.
-    await release();
+    await release(org.id);
     await touchOrg({ lastError: message, status: "error" });
     return { ran: true, ok: false, error: message, lastSyncAt };
   }
+}
+
+function release(orgId: string, extra: Record<string, unknown> = {}) {
+  return db
+    .update(integrations)
+    .set({ meta: sql`${integrations.meta} || ${JSON.stringify({ syncLockUntil: null, ...extra })}::jsonb` })
+    .where(eq(integrations.id, orgId));
 }
 
 /** Store a webhook payload untouched, then merge it into calls when it carries call data. */
@@ -368,6 +453,8 @@ export function cachedLiveCalls(): SfLiveCall[] {
 export async function getLiveCalls(): Promise<SfLiveCall[]> {
   const c = live.__live;
   if (c && Date.now() - c.at < LIVE_TTL_MS) return c.data;
+  // While Smartflo is rate-limiting us, show the last known live calls and ask it nothing.
+  if (smartfloPausedUntil()) return c?.data ?? [];
   // "Active calls" is a nice-to-have: never hold a page up for Smartflo. Wait briefly, then fall back to the last known value.
   const soon = (p: Promise<SfLiveCall[]>) =>
     Promise.race([p, new Promise<SfLiveCall[]>((resolve) => setTimeout(() => resolve(live.__live?.data ?? []), LIVE_WAIT_MS))]);

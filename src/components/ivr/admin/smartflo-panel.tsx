@@ -200,7 +200,7 @@ export function SmartfloPanel({
           </label>
           <label className="grid gap-1 ivr-label">
             At most every (seconds)
-            <input className="input w-24 font-normal text-ink" type="number" min={30} max={3600} value={auto.minGapSec} onChange={(e) => setAuto({ ...auto, minGapSec: Number(e.target.value) })} />
+            <input className="input w-24 font-normal text-ink" type="number" min={300} max={3600} value={auto.minGapSec} onChange={(e) => setAuto({ ...auto, minGapSec: Number(e.target.value) })} />
           </label>
           <button className="btn btn-ghost" disabled={pending}>
             Save
