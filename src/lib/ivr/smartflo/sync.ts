@@ -211,6 +211,69 @@ async function saveRateLimit(orgId: string, e: SmartfloRateLimitError) {
   console.warn(`[ivr sync] ${e.message}`);
 }
 
+const isoMin = (ms: number) => new Date(ms).toISOString().slice(0, 16) + "Z";
+
+/** One line per piece in the function logs (Vercel → Logs, search "[ivr sync]"). */
+function logPiece(kind: string, from: number, to: number, records: number, kept: number, skipped: number) {
+  console.log(`[ivr sync] ${kind} piece ${isoMin(from)} → ${isoMin(to)}: ${records} records from Smartflo, ${kept} kept for Membership, ${skipped} other departments`);
+}
+
+export type ProbePiece = {
+  from: string;
+  to: string;
+  records: number;
+  inbound: number;
+  outbound: number;
+  /** The most frequent agents and Membership-relevant numbers in the piece, to see whose calls Smartflo returned. */
+  agents: Record<string, number>;
+  dids: Record<string, number>;
+  error?: string;
+};
+
+const top = (m: Map<string, number>, n = 8) => Object.fromEntries([...m.entries()].sort((a, b) => b[1] - a[1]).slice(0, n));
+
+/**
+ * Diagnostic: what Smartflo returns for one IST day, in the same 2-hour pieces the sync uses. Reads only: nothing is stored and the
+ * cursor does not move. Stops at the first error (a 429 pauses the sync as usual).
+ */
+export async function probeDay(day: string): Promise<{ day: string; pieces: ProbePiece[]; total: number }> {
+  const org = await ensureOrgIntegration();
+  const paused = pausedUntil(org?.meta);
+  if (paused) throw new Error(`Smartflo rate limit: paused until ${paused.toISOString()}`);
+  const start = Date.parse(`${day}T00:00:00+05:30`);
+  if (Number.isNaN(start)) throw new Error("day must be YYYY-MM-DD");
+  const deadline = Date.now() + 240_000;
+  const sf = await getSmartflo();
+  const pieces: ProbePiece[] = [];
+  for (let from = start; from < start + 24 * 3600_000; from += MAX_WINDOW_MS) {
+    const to = from + MAX_WINDOW_MS;
+    const piece: ProbePiece = { from: new Date(from).toISOString(), to: new Date(to).toISOString(), records: 0, inbound: 0, outbound: 0, agents: {}, dids: {} };
+    pieces.push(piece);
+    try {
+      const list = await sf.listCalls({ from: new Date(from), to: new Date(to) }, { deadline });
+      const agents = new Map<string, number>();
+      const dids = new Map<string, number>();
+      for (const c of list) {
+        if (c.direction === "inbound") piece.inbound++;
+        else piece.outbound++;
+        const a = c.agentName ?? c.agentNumber ?? "(no agent)";
+        agents.set(a, (agents.get(a) ?? 0) + 1);
+        if (c.didNumber) dids.set(c.didNumber, (dids.get(c.didNumber) ?? 0) + 1);
+      }
+      piece.records = list.length;
+      piece.agents = top(agents);
+      piece.dids = top(dids);
+      logPiece("probe", from, to, list.length, 0, 0);
+    } catch (e) {
+      if (e instanceof SmartfloRateLimitError && org) await saveRateLimit(org.id, e);
+      piece.error = e instanceof Error ? e.message : String(e);
+      break;
+    }
+    await sleep(CHUNK_PAUSE_MS);
+  }
+  return { day, pieces, total: pieces.reduce((n, p) => n + p.records, 0) };
+}
+
 /**
  * Scheduled reconcile. Re-pulls the last `hours` so webhooks that never arrived are repaired, in 2-hour pieces with a pause between
  * them, stopping when its time is up or Smartflo rate-limits it (the incremental sync fills anything left).
@@ -239,6 +302,7 @@ export async function runSync(opts: { hours?: number; budgetMs?: number } = {}) 
       }
       const to = Math.min(end, from + MAX_WINDOW_MS);
       const r = await syncCalls({ from: new Date(from), to: new Date(to) }, { deadline });
+      logPiece("reconcile", from, to, r.fetched, r.upserted, r.skipped);
       calls.fetched += r.fetched;
       calls.upserted += r.upserted;
       calls.newLeads += r.newLeads;
@@ -249,6 +313,7 @@ export async function runSync(opts: { hours?: number; budgetMs?: number } = {}) 
     await touchOrg({ lastSyncAt: new Date(), lastError: null, status: "connected" });
     return { ok: true as const, agents, calls, complete };
   } catch (e) {
+    console.error(`[ivr sync] reconcile failed: ${e instanceof Error ? e.message : String(e)}`);
     if (e instanceof SmartfloRateLimitError && org) {
       await saveRateLimit(org.id, e);
       return { ok: false as const, error: e.message };
@@ -379,6 +444,7 @@ export async function runIncrementalSync(opts: { force?: boolean } = {}): Promis
       const to = Math.min(latest, from + MAX_WINDOW_MS);
       const list = await sf.listCalls({ from: new Date(from), to: new Date(to) }, { deadline });
       const res = await ingestCalls(onlyChanged(list), "sync");
+      logPiece("incremental", from, to, list.length, res.upserted, res.skipped);
       remember(list);
       totals.fetched += list.length;
       totals.upserted += res.upserted;
@@ -386,6 +452,7 @@ export async function runIncrementalSync(opts: { force?: boolean } = {}): Promis
       behind = to < latest;
       // The cursor is where the next piece starts: the piece's end, or the start of this run once caught up (the overlap re-reads it).
       await saveProgress(behind ? new Date(to) : startedAt, {});
+      console.log(`[ivr sync] cursor now ${(behind ? new Date(to) : startedAt).toISOString()}${behind ? " (still catching up)" : " (caught up)"}`);
       saved = true;
       if (!behind) break;
       from = to;
@@ -404,6 +471,7 @@ export async function runIncrementalSync(opts: { force?: boolean } = {}): Promis
     };
   } catch (e) {
     // Pieces already done stay saved; the next run starts after the last one.
+    console.error(`[ivr sync] incremental run failed after ${totals.fetched} records: ${e instanceof Error ? e.message : String(e)}`);
     if (e instanceof SmartfloRateLimitError) {
       await saveRateLimit(org.id, e);
       return { ran: true, ok: false, error: e.message, retryAt: e.retryAt.toISOString(), lastSyncAt: saved ? seen.__lastSyncAt ?? lastSyncAt : lastSyncAt };
