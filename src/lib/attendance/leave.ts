@@ -117,6 +117,56 @@ export async function balancesFor(userId: string, year: number): Promise<Balance
     });
 }
 
+// ── Work from home = half-day leave ───────────────────────────────────────
+
+/**
+ * MCCIA's policy: there is no work-from-home entitlement; a manager may approve a day, and an approved work-from-home day counts as a
+ * half-day leave (0.5 day from the yearly leave pool, 21 days). The person still checks in and out and works the other half. The half day
+ * comes from the first active leave type in HR's list (comp-off excluded); with less than half a day left there, from an active type named
+ * like "Leave Without Pay" (unpaid), else from the same type (its balance goes below zero, so HR sees it).
+ */
+export const WFH_LEAVE_DAYS = 0.5;
+export const WFH_LEAVE_REASON = "Work from home (approved): counts as half-day leave";
+const UNPAID = /without pay|unpaid|\blwp\b/i;
+
+/** The leave type a work-from-home half day is taken from (null if HR has no leave type), with the person's balance in it. */
+export async function wfhLeaveSource(userId: string, year: number): Promise<{ type: LeaveType; balance: number; unpaid: boolean } | null> {
+  const lines = (await balancesFor(userId, year)).filter((l) => !l.type.isCompoff);
+  const pool = lines.find((l) => !UNPAID.test(l.type.name));
+  const unpaid = lines.find((l) => UNPAID.test(l.type.name));
+  if (!pool && !unpaid) return null;
+  if (pool && (pool.balance >= WFH_LEAVE_DAYS || !unpaid)) return { type: pool.type, balance: pool.balance, unpaid: false };
+  return { type: unpaid!.type, balance: unpaid!.balance, unpaid: true };
+}
+
+/** On approving a work-from-home day: records the approved half-day leave (morning off, afternoon worked) and updates the balance. */
+export async function bookWfhHalfDay(r: { userId: string; date: string; approverId: string | null; decidedBy: string }): Promise<{ typeName: string; unpaid: boolean } | null> {
+  const year = Number(r.date.slice(0, 4));
+  const src = await wfhLeaveSource(r.userId, year);
+  if (!src) return null;
+  // Never twice for the same day (a work-from-home half day already booked).
+  const [had] = await db
+    .select({ id: leaveRequests.id })
+    .from(leaveRequests)
+    .where(and(eq(leaveRequests.userId, r.userId), eq(leaveRequests.startDate, r.date), eq(leaveRequests.reason, WFH_LEAVE_REASON), inArray(leaveRequests.status, ["pending", "approved"])));
+  if (had) return { typeName: src.type.name, unpaid: src.unpaid };
+  await db.insert(leaveRequests).values({
+    userId: r.userId,
+    leaveTypeId: src.type.id,
+    startDate: r.date,
+    endDate: r.date,
+    halfDay: "first",
+    daysCount: WFH_LEAVE_DAYS,
+    reason: WFH_LEAVE_REASON,
+    status: "approved",
+    approverId: r.approverId,
+    decidedBy: r.decidedBy,
+    approvedAt: new Date(),
+  });
+  await syncBalance(r.userId, src.type.id, year);
+  return { typeName: src.type.name, unpaid: src.unpaid };
+}
+
 // ── Requests ──────────────────────────────────────────────────────────────
 
 export type LeaveInput = { leaveTypeId: string; startDate: string; endDate: string; halfDay: HalfDay; reason: string; attachmentKey?: string | null; attachmentName?: string | null; ccUserIds?: string[] };
