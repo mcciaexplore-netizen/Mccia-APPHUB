@@ -124,7 +124,7 @@ export default async function CandidatePage({ params, searchParams }: { params: 
             <RescreenButton id={c.id} />
           </div>
           {c.aiScore == null ? (
-            <p className="text-sm text-muted">{c.aiError ?? (aiConfigured() ? "Not screened yet: it runs a few seconds after the application arrives. Refresh, or press Re-screen." : "AI screening is not set up (GEMINI_API_KEY).")}</p>
+            <p className="text-sm text-muted">{c.aiError ?? (aiConfigured() ? "Not screened yet: it runs a few seconds after the application arrives. Refresh, or press Re-screen." : "AI screening not configured (GEMINI_API_KEY is not set).")}</p>
           ) : (
             <div className="grid gap-5 md:grid-cols-[9rem_minmax(0,1fr)]">
               <div className="flex flex-col items-center gap-2">

@@ -12,8 +12,8 @@ import { readObject } from "./storage";
  *
  *   GEMINI_API_KEY   the API key (server only; sent in the x-goog-api-key header, never in the address). Without it nothing is sent and the
  *                    candidate shows "AI screening is not set up".
- *   REC_AI_MODEL     optional; default gemini-1.5-flash. Google retires older models: if screening fails with "model not found", set a
- *                    current one here (for example gemini-2.5-flash), no code change needed.
+ *   REC_AI_MODEL     optional: when set, exactly that model is used. When not set, the models in MODELS are tried in order and the first
+ *                    one Google knows (not 404) is used, and remembered for this server instance, so later screenings go straight to it.
  *
  * How the resume is read: a PDF goes to Gemini as the document itself (inline data); a .docx is turned into text first (mammoth); an old
  * binary .doc cannot be read, so the screening uses the application's answers only and says so. The answer is asked for as JSON and
@@ -21,7 +21,16 @@ import { readObject } from "./storage";
  * candidate's status by itself.
  */
 
-const MODEL = () => (process.env.REC_AI_MODEL ?? "").trim() || "gemini-1.5-flash";
+/** Tried in this order when REC_AI_MODEL is not set. Google retires old models (a 404), so the newer ones at the end are the fallback. */
+export const MODELS = ["gemini-2.0-flash", "gemini-1.5-flash-latest", "gemini-1.5-pro", "gemini-pro", "gemini-2.5-flash", "gemini-flash-latest"];
+const chosen = globalThis as unknown as { __recGeminiModel?: string };
+/** The models to try for this call: REC_AI_MODEL alone, else the one that worked last, then the list. */
+const modelsToTry = (): string[] => {
+  const pinned = (process.env.REC_AI_MODEL ?? "").trim();
+  if (pinned) return [pinned];
+  const known = chosen.__recGeminiModel;
+  return known ? [known, ...MODELS.filter((m) => m !== known)] : MODELS;
+};
 const API_KEY = () => (process.env.GEMINI_API_KEY ?? "").trim();
 export const aiConfigured = () => !!API_KEY();
 
@@ -49,13 +58,33 @@ class GeminiError extends Error {
   }
 }
 
-/** One generateContent call; returns the model's text. Throws GeminiError. */
+/** generateContent on the first model that exists (see modelsToTry); a 404 moves on to the next. Returns the text. Throws GeminiError. */
 async function generate(parts: Part[]): Promise<string> {
+  const models = modelsToTry();
+  for (let i = 0; i < models.length; i++) {
+    try {
+      const text = await generateWith(models[i], parts);
+      chosen.__recGeminiModel = models[i];
+      return text;
+    } catch (e) {
+      if (e instanceof GeminiError && e.status === 404 && i < models.length - 1) {
+        console.warn(`[recruitment] Gemini model ${models[i]} not found, trying ${models[i + 1]}`);
+        continue;
+      }
+      if (e instanceof GeminiError && e.status === 404) throw new GeminiError(404, `none of: ${models.join(", ")}`);
+      throw e;
+    }
+  }
+  throw new GeminiError(404, "no model");
+}
+
+/** One generateContent call on one model. */
+async function generateWith(model: string, parts: Part[]): Promise<string> {
   let res: Response;
   try {
-    res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(MODEL())}:generateContent`, {
+    res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(API_KEY())}`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", "x-goog-api-key": API_KEY() },
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: SYSTEM }] },
         contents: [{ role: "user", parts }],
@@ -132,7 +161,8 @@ export async function screenCandidate(candidateId: string, actor?: { id: string;
     await db.execute(sql`update rec_candidates set ai_error = ${error}, updated_at = now() where id = ${candidateId}`).catch(() => undefined);
     return { ok: false, error };
   };
-  if (!aiConfigured()) return fail("AI screening is not set up (GEMINI_API_KEY).");
+  // No key: skip quietly (nothing is sent, nothing throws); the candidate shows that screening is not configured.
+  if (!aiConfigured()) return fail("AI screening not configured (GEMINI_API_KEY is not set).");
   try {
     const [r] = rowsOf<Row>(await db.execute(sql`
       select c.id, c.name, c.resume_url, c.resume_mime, c.resume_name, c.experience_years, c.current_company, c.responses, c.job_id, c.department_id,
@@ -169,7 +199,7 @@ export async function screenCandidate(candidateId: string, actor?: { id: string;
       else if (e.message === "empty") msg = "The AI returned no answer. Try Re-screen.";
       else if (e.status === 400 && /api key/i.test(e.message)) msg = "AI screening could not sign in (check GEMINI_API_KEY).";
       else if (e.status === 401 || e.status === 403) msg = "AI screening could not sign in (check GEMINI_API_KEY).";
-      else if (e.status === 404) msg = `The AI model "${MODEL()}" was not found. Set REC_AI_MODEL to a current Gemini model.`;
+      else if (e.status === 404) msg = `No Gemini model was found (tried ${modelsToTry().join(", ")}). Set REC_AI_MODEL to a current Gemini model.`;
       else if (e.status === 429) msg = "AI screening is busy (rate limit or free-tier quota). Try Re-screen in a minute.";
       else if (e.status === 400) msg = "The AI could not read this resume (it may be too large or damaged).";
       else if (e.status === 0) msg = "AI screening could not be reached. Try Re-screen later.";
