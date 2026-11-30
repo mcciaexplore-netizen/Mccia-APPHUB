@@ -113,7 +113,7 @@ export async function checkIn(userId: string, input: { ip: string | null; positi
   const [f, settings] = await Promise.all([todayFacts(userId), getSettings()]);
   const position = cleanPosition(input.position);
   const kind = dayKind(f.today, f.data.cal);
-  const d = decideCheckIn({ alreadyCheckedIn: !!f.record?.checkInTime, leaveToday: f.view.leave?.half ?? null, kind, wfhApproved: f.view.wfh, ip: input.ip, position, settings });
+  const d = decideCheckIn({ nowMin: istMinutes(), alreadyCheckedIn: !!f.record?.checkInTime, leaveToday: f.view.leave?.half ?? null, kind, wfhApproved: f.view.wfh, ip: input.ip, position, settings });
   if (!d.ok) throw new AttError(d.error);
   const now = new Date();
   const s = f.profile.shift;
