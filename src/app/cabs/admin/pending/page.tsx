@@ -14,7 +14,7 @@ export default async function PendingPage() {
   return (
     <div className="page-enter space-y-5">
       <div><h1 className="text-2xl">Pending Requests</h1><p className="text-sm text-muted">{rides.length} {rides.length === 1 ? "ride is" : "rides are"} waiting for a driver, the longest-waiting first.</p></div>
-      <RideQueueView mode="pending" rides={rides.map(rideView)} drivers={drivers} vehicles={vehicles} now={serverNow()} />
+      <RideQueueView rides={rides.map(rideView)} drivers={drivers} vehicles={vehicles} now={serverNow()} />
     </div>
   );
 }

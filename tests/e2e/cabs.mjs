@@ -395,12 +395,16 @@ try {
   const afterLock = await api(D.page, `/api/cabs/rides/${r1.id}/otp/verify`, "POST", { otp: otp1.otp });
   check("once locked, even the right OTP is refused and the ride stays assigned", afterLock.status === 409 && /locked/.test(afterLock.body?.error) && (await ride(r1.id)).status === "assigned", JSON.stringify(afterLock));
   await go(A.page, "/cabs/admin/upcoming");
-  const up1 = A.page.locator(`article[data-ride="${r1.id}"]`);
-  const upOrder = await A.page.locator("article[data-ride]").evaluateAll((els) => els.map((e) => e.getAttribute("data-ride")));
+  const up1 = A.page.locator(`tr.ride-row[data-ride="${r1.id}"]`);
+  const upOrder = await A.page.locator("tr.ride-row[data-ride]").evaluateAll((els) => els.map((e) => e.getAttribute("data-ride")));
   const upWant = (await sql`select id from cab_rides where status = 'assigned' order by scheduled_for, created_at`).map((r) => r.id);
-  check("Upcoming Rides: assigned rides soonest first; this one with its driver, car and \"OTP locked\"; New OTP and Cancel, no Assign", upOrder.join() === upWant.join()
-    && (await up1.innerText()).includes("ZZC Driver") && (await up1.innerText()).includes("ZZC 01 AA 1111") && (await up1.locator('[data-otp-state="locked"]').count()) === 1
-    && (await up1.locator("button").allInnerTexts()).map((t) => t.trim()).join("|") === "New OTP|Cancel");
+  // One compact line a ride; the car and where the OTP stands are in the details that open under the name.
+  const btnNames = (loc) => loc.locator("td.ride-actions button").evaluateAll((bs) => bs.map((b) => (b.getAttribute("aria-label") || b.innerText).trim()).join("|"));
+  await up1.locator("button.ride-name").click();
+  const upDetail = A.page.locator(`tr.ride-detail-row[data-ride-detail="${r1.id}"]`);
+  check("Upcoming Rides: assigned rides soonest first, a line each; this one with its driver; opened, its car and \"OTP locked\"; Reassign, New OTP and Reject, no Assign", upOrder.join() === upWant.join()
+    && (await up1.innerText()).includes("ZZC Driver") && (await upDetail.innerText()).includes("ZZC 01 AA 1111") && (await upDetail.locator('[data-otp-state="locked"]').count()) === 1
+    && (await btnNames(up1)) === "Reassign|New OTP|Reject ride");
   await go(S.page, "/cabs/rides");
   check("the rider is told their OTP can no longer be used", (await S.page.locator(`[data-ride="${r1.id}"]`).innerText()).includes("can no longer be used"));
   check("a staffer cannot make a new OTP (403)", (await api(S.page, `/api/cabs/rides/${r1.id}/otp/reset`, "POST")).status === 403);
@@ -412,9 +416,10 @@ try {
   await go(S.page, "/cabs/rides");
   check("…on My Rides", (await S.page.locator(`[data-ride="${r1.id}"] [data-otp]`).innerText()).includes(otp2.otp));
   await go(A.page, "/cabs/admin/upcoming");
-  check("…and Upcoming Rides shows it active, with until when, and Cancel only", (await A.page.locator(`article[data-ride="${r1.id}"] [data-otp-state="active"]`).count()) === 1
-    && (await A.page.locator(`article[data-ride="${r1.id}"]`).innerText()).includes("works until")
-    && (await A.page.locator(`article[data-ride="${r1.id}"] button`).allInnerTexts()).map((t) => t.trim()).join("|") === "Cancel");
+  await A.page.locator(`tr.ride-row[data-ride="${r1.id}"] button.ride-name`).click();
+  check("…and Upcoming Rides shows it active, with until when, and Reassign and Reject only", (await A.page.locator(`tr.ride-detail-row[data-ride-detail="${r1.id}"] [data-otp-state="active"]`).count()) === 1
+    && (await A.page.locator(`tr.ride-detail-row[data-ride-detail="${r1.id}"]`).innerText()).includes("works until")
+    && (await btnNames(A.page.locator(`tr.ride-row[data-ride="${r1.id}"]`))) === "Reassign|Reject ride");
 
   section("driving: navigation and live location");
   await go(D.page, "/cabs/driver");
@@ -753,8 +758,8 @@ try {
     check("nor can a Cabs admin: only the driver starts a ride (403), and it stays assigned", (await api(A.page, `/api/cabs/rides/${r8.id}/start`, "POST")).status === 403
       && (await api(A.page, `/api/cabs/rides/${r8.id}/start?as=admin`, "POST")).status === 403 && (await ride(r8.id)).status === "assigned");
     await go(A.page, "/cabs/admin/trips");
-    const actions8 = (await A.page.locator(`tr[data-ride="${r8.id}"] button`).allInnerTexts()).map((t) => t.trim());
-    check("All Rides: an assigned ride offers New OTP and Cancel, no Start or Complete", actions8.includes("New OTP") && actions8.includes("Cancel") && !actions8.some((t) => /^(Start|Complete)/.test(t)), actions8.join("|"));
+    const actions8 = (await A.page.locator(`tr[data-ride="${r8.id}"] button`).evaluateAll((bs) => bs.map((b) => (b.getAttribute("aria-label") || b.innerText).trim())));
+    check("All Rides: an assigned ride offers New OTP and Reject (cancel), no Start or Complete", actions8.includes("New OTP") && actions8.includes("Reject ride") && !actions8.some((t) => /^(Start|Complete)/.test(t)), actions8.join("|"));
     check("the admin can still cancel it, with a reason", (await api(A.page, `/api/cabs/rides/${r8.id}/cancel?as=admin`, "POST", { reason: "ZZC driver has no app yet" })).status === 200 && (await ride(r8.id)).status === "cancelled");
     if (process.env.E2E_SMTP_LOG) {
       const all = (await import("node:fs")).readFileSync(process.env.E2E_SMTP_LOG, "utf8");
@@ -943,7 +948,7 @@ try {
   check("a staffer's ?as=admin is ignored: still only their own pending rides", (await api(S.page, `/api/cabs/rides/${r2.id}/cancel?as=admin`, "POST", { reason: "x" })).status === 409);
   check("an admin must give a reason (400)", (await api(A.page, `/api/cabs/rides/${r2.id}/cancel?as=admin`, "POST", {})).status === 400);
   await go(A.page, "/cabs/admin/trips");
-  await A.page.locator(`tr[data-ride="${r2.id}"]`).getByRole("button", { name: "Cancel" }).click();
+  await A.page.locator(`tr[data-ride="${r2.id}"]`).getByRole("button", { name: "Reject ride" }).click();
   await A.page.fill("[role=dialog] textarea[name=reason]", "ZZC car needed for an event");
   await A.page.locator("[role=dialog]").getByRole("button", { name: "Cancel ride" }).click();
   check("an admin cancels an assigned ride on the page, with a reason", await toast(A.page, "Ride cancelled")

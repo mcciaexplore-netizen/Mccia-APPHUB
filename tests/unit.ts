@@ -2,6 +2,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { attendanceUnit, attendanceUnitAsync } from "./attendance-unit";
 import { hubProfileUnit } from "./hub-profile-unit";
+import { cabsRideFormatUnit } from "./cabs-ride-format-unit";
 import { strToU8, zipSync } from "fflate";
 import { parseCsv, toCsv } from "../src/lib/csv";
 import { accountStatus } from "../src/lib/account-status";
@@ -2051,6 +2052,9 @@ attendanceUnit(eq);
 
 // The hub's profile photo and dark mode (tests/hub-profile-unit.ts)
 hubProfileUnit(eq);
+
+// Cabs Admin's compact ride tables: the date and time, Location and Return cells (tests/cabs-ride-format-unit.ts)
+cabsRideFormatUnit(eq);
 
 Promise.all([ssoTests, eruAsync, eruImports, attendanceUnitAsync(eq)]).then(() => {
   console.log(`\n${ok}/${ok + bad} unit checks passed`);

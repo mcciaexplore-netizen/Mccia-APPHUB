@@ -6,6 +6,7 @@ import { RIDE_STATUSES, RIDE_STATUS_LABEL, type RideStatus } from "@/lib/cabs/ca
 import { listDrivers } from "@/lib/cabs/drivers";
 import { requireAdminPage } from "@/lib/cabs/guard";
 import { listBranchNames } from "@/lib/cabs/host-adapter";
+import { serverNow } from "@/lib/cabs/validation";
 import { activeVehicles } from "@/lib/cabs/vehicles";
 
 export const metadata = { title: "All Trips · Cabs Admin · MCCIA App Hub" };
@@ -43,7 +44,7 @@ export default async function AdminRidesPage({ searchParams }: { searchParams: P
         <button className="btn btn-primary btn-sm">Show</button>
         {filtered && <Link href="/cabs/admin/trips" className="btn btn-ghost btn-sm">Clear</Link>}
       </form>
-      <AdminRidesView rides={rides.map(rideView)} drivers={drivers} vehicles={vehicles} empty={filtered ? "No trips match." : "No trips yet."} />
+      <AdminRidesView variant="trips" now={serverNow()} rides={rides.map(rideView)} drivers={drivers} vehicles={vehicles} empty={filtered ? "No trips match." : "No trips yet."} />
     </div>
   );
 }
