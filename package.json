@@ -41,7 +41,6 @@
     "test:e2e:password-reset": "node tests/e2e/password-reset.mjs"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^1.14.0",
     "@neondatabase/serverless": "^1.1.0",
     "@react-pdf/renderer": "^4.9.0",
     "@tiptap/core": "^3.33.1",
