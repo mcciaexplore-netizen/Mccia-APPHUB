@@ -421,6 +421,27 @@ try {
     && (await A.page.locator(`tr.ride-detail-row[data-ride-detail="${r1.id}"]`).innerText()).includes("works until")
     && (await btnNames(A.page.locator(`tr.ride-row[data-ride="${r1.id}"]`))) === "Reassign|Reject ride");
 
+  // Upcoming Rides: the From / To days, the sort toggle, and an expired ride (pickup time passed, never started)
+  const r1row = await ride(r1.id);
+  const r1day = new Date(new Date(r1row.scheduled_for).getTime() + 5.5 * 3600_000).toISOString().slice(0, 10);
+  const dayPlus = (d, n) => new Date(Date.parse(d + "T00:00:00Z") + n * 86_400_000).toISOString().slice(0, 10);
+  await go(A.page, `/cabs/admin/upcoming?from=${r1day}&to=${r1day}`);
+  check("Upcoming Rides: From / To keep only the rides of those days, and the boxes keep the days",
+    (await A.page.locator(`tr.ride-row[data-ride="${r1.id}"]`).count()) === 1 && (await A.page.locator("input[name=from]").inputValue()) === r1day && (await A.page.locator("input[name=to]").inputValue()) === r1day);
+  await go(A.page, `/cabs/admin/upcoming?from=${dayPlus(r1day, 2)}`);
+  check("…a day range without the ride leaves it out", (await A.page.locator(`tr.ride-row[data-ride="${r1.id}"]`).count()) === 0);
+  await go(A.page, "/cabs/admin/upcoming");
+  check("Upcoming Rides: Clear is there, and the sort toggle starts at Oldest First (soonest at the top)", (await A.page.locator("[data-clear-filter]").count()) === 1 && (await A.page.locator("[data-sort-toggle]").innerText()).trim() === "Oldest First");
+  await A.page.locator("[data-sort-toggle]").click();
+  check("…and one press turns the dates round (Newest First, kept in the address)", await poll(async () => new URL(A.page.url()).searchParams.get("sort") === "desc" && (await A.page.locator("[data-sort-toggle]").innerText()).trim() === "Newest First"));
+  await sql`update cab_rides set scheduled_for = now() - interval '2 days' where id = ${r1.id}`;
+  await go(A.page, "/cabs/admin/upcoming");
+  const expRow = A.page.locator(`tr.ride-row[data-ride="${r1.id}"]`);
+  check("Upcoming Rides: an assigned ride whose pickup time has passed is Expired: a grey row with a badge, the date struck through, and last in the list",
+    (await expRow.getAttribute("data-expired")) === "true" && (await expRow.locator("[data-expired-badge]").count()) === 1 && (await expRow.locator(".ride-when").evaluate((e) => getComputedStyle(e).textDecorationLine)) === "line-through"
+    && (await A.page.locator("tr.ride-row").last().getAttribute("data-ride")) === r1.id);
+  await sql`update cab_rides set scheduled_for = ${r1row.scheduled_for} where id = ${r1.id}`;
+
   section("driving: navigation and live location");
   await go(D.page, "/cabs/driver");
   await D.page.locator(`[data-ride="${r1.id}"] input[name=otp]`).fill(otp2.otp);

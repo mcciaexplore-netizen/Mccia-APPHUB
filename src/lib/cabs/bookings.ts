@@ -90,13 +90,20 @@ export async function pendingRides(limit = 200): Promise<RideRow[]> {
 export type OtpState = "active" | "locked" | "expired" | "none";
 export type UpcomingRide = RideRow & { otpState: OtpState; otpExpiresAt: Date | null };
 
-/** Upcoming Rides: assigned rides, soonest first, with where each one's OTP stands. */
-export async function upcomingRides(limit = 200): Promise<UpcomingRide[]> {
+/**
+ * Upcoming Rides: assigned rides, with where each one's OTP stands, optionally only those scheduled between two days (India time, both included).
+ * Newest first here, so the limit can only ever cut the oldest rides (long past) and never one still to come; the page puts them in its own order
+ * (lib/cabs/ride-order.ts).
+ */
+export async function upcomingRides(f: { from?: string; to?: string } = {}, limit = 500): Promise<UpcomingRide[]> {
+  const c: SQL[] = [sql`r.status = 'assigned'`];
+  if (isDay(f.from)) c.push(sql`r.scheduled_for >= ${new Date(`${f.from}T00:00:00+05:30`)}`);
+  if (isDay(f.to)) c.push(sql`r.scheduled_for < ${new Date(new Date(`${f.to}T00:00:00+05:30`).getTime() + 86_400_000)}`);
   return rows<Record<string, unknown>>(await db.execute(sql`
     select r.*, v.model as vehicle_model, o.ride_id is not null as has_otp, o.expires_at as otp_expires_at,
       case when o.ride_id is null then 'none' when o.attempts >= ${OTP_MAX_ATTEMPTS} then 'locked' when o.expires_at <= now() then 'expired' else 'active' end as otp_state
     from cab_rides r left join cab_vehicles v on v.id = r.vehicle_id left join cab_ride_otps o on o.ride_id = r.id
-    where r.status = 'assigned' order by r.scheduled_for asc, r.created_at asc limit ${limit}`)).map((x) => ({
+    where ${sql.join(c, sql` and `)} order by r.scheduled_for desc, r.created_at desc limit ${limit}`)).map((x) => ({
     ...toRide(x), otpState: x.otp_state as OtpState, otpExpiresAt: x.otp_expires_at ? new Date(x.otp_expires_at as string) : null,
   }));
 }
