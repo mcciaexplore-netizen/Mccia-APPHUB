@@ -252,6 +252,14 @@ h1 { letter-spacing: -0.03em; font-weight: 800; }
   .ride-name {
     display: inline-flex; align-items: center; gap: 0.3rem; max-width: 9rem; text-align: left; font-weight: 600; color: var(--c-text); cursor: pointer;
   }
+  /* An expired ride (pending or assigned, pickup time passed): everything grey, the date struck through, a small grey badge. */
+  .ride-expired td, .ride-expired .ride-name { color: var(--c-subtle); }
+  .ride-expired .ride-when { text-decoration: line-through; }
+  .ride-expired .ride-status { opacity: 0.6; }
+  .ride-expired-badge {
+    display: inline-block; margin-top: 0.1rem; padding: 0 0.45rem; border: 1px solid var(--c-border); border-radius: var(--radius-pill);
+    background: var(--c-alt); color: var(--c-subtle); font-size: 0.64rem; font-weight: 700; line-height: 1.5; letter-spacing: 0.05em; text-transform: uppercase;
+  }
   .ride-name:hover { color: var(--c-primary); }
   .ride-name:focus-visible { outline: 2px solid var(--c-primary); outline-offset: 3px; border-radius: 4px; }
   .ride-chevron { color: var(--c-subtle); transition: transform 0.15s var(--ease); }

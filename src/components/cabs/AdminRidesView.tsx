@@ -13,7 +13,8 @@ import { StatusBadge, whenText, type RideView } from "./RideCard";
 
 /** Where an assigned ride's OTP stands (never the code: only the rider sees that). Upcoming Rides knows it; All Trips does not. */
 export type OtpState = "active" | "locked" | "expired" | "none";
-export type QueueRide = RideView & { otpState?: OtpState; otpExpiresAt?: string | null };
+/** `expired`: pending or assigned and the pickup time has passed (decided on the server, lib/cabs/ride-order.ts); shown grey, with a badge. */
+export type QueueRide = RideView & { otpState?: OtpState; otpExpiresAt?: string | null; expired?: boolean };
 
 const OTP_BADGE: Record<OtpState, [string, string]> = {
   active: ["OTP active", "bg-green-tint text-brand-green-text"],
@@ -66,17 +67,17 @@ export function AdminRidesView({ rides, drivers, vehicles, empty, variant = "tri
           const reopenOtp = trips ? r.status === "assigned" && r.hasOtp : r.otpState === "locked" || r.otpState === "expired";
           return (
             <tbody key={r.id} className="ride-group" data-open={open ? "true" : undefined}>
-              <tr className="ride-row" data-ride={r.id}>
+              <tr className={r.expired ? "ride-row ride-expired" : "ride-row"} data-ride={r.id} data-expired={r.expired ? "true" : undefined}>
                 <td className="ride-sticky">
                   <button type="button" className="ride-name" aria-expanded={open} aria-controls={`ride-detail-${r.id}`} title="Show the ride's details" onClick={() => setOpenId(open ? null : r.id)}>
                     <ChevronRight size={14} className="ride-chevron shrink-0" aria-hidden /><span className="truncate">{r.requestedByName}</span>
                   </button>
                 </td>
-                <td className="whitespace-nowrap">{when.main}{when.sub && <span className="block text-xs text-subtle">{when.sub}</span>}</td>
+                <td className="whitespace-nowrap"><span className="ride-when">{when.main}</span>{when.sub && <span className="block text-xs text-subtle">{when.sub}</span>}{r.expired && <span className="ride-expired-badge" data-expired-badge>Expired</span>}</td>
                 <td className="ride-where" title={route.full}>{route.short}</td>
                 <td className="whitespace-nowrap">{back ?? <span className="text-subtle">—</span>}</td>
                 <td className="whitespace-nowrap">{r.driverName ?? <span className="text-subtle">Not assigned</span>}</td>
-                {trips && <td><StatusBadge status={r.status} /></td>}
+                {trips && <td><span className="ride-status"><StatusBadge status={r.status} /></span></td>}
                 <td className="ride-actions"><div className="flex justify-end gap-1.5">
                   {r.status === "pending" && <button className="btn btn-primary btn-sm" disabled={pending} onClick={() => setAssigning(r)}><UserCheck size={14} /> Assign</button>}
                   {r.status === "assigned" && <button className="btn btn-ghost btn-sm" disabled={pending} onClick={() => setReassigning(r)} data-reassign><Repeat size={14} /> Reassign</button>}
@@ -101,7 +102,7 @@ export function AdminRidesView({ rides, drivers, vehicles, empty, variant = "tri
                         <Item label="Vehicle">{r.vehiclePlate ? `${r.vehiclePlate}${r.vehicleModel ? ` (${r.vehicleModel})` : ""}` : <span className="text-subtle">Not assigned yet</span>}</Item>
                         <Item label="Requested by">{r.requestedByName}{r.requestedByBranch ? ` · ${r.requestedByBranch}` : ""}</Item>
                         <Item label="Booked on">{formatIST(r.createdAt)}</Item>
-                        <Item label="Status"><StatusBadge status={r.status} /></Item>
+                        <Item label="Status"><StatusBadge status={r.status} />{r.expired && <><span className="ride-expired-badge ml-2">Expired</span><span className="mt-1 block text-xs text-muted">Its pickup time has passed and it was never started.</span></>}</Item>
                         {(otp || (r.status === "assigned" && trips)) && (
                           <Item label="OTP (the rider shows it to the driver)">
                             {otp ? <span className={`inline-block rounded-pill px-2.5 py-0.5 text-xs font-semibold ${otp[1]}`} data-otp-state={r.otpState}>{otp[0]}</span>
