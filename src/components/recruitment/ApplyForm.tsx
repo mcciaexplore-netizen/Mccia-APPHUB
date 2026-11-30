@@ -8,7 +8,7 @@ import type { ActionResult } from "@/lib/recruitment/dal";
 /**
  * The application form: the standard questions (name, email, phone, resume, experience, current company, LinkedIn), then the form's own
  * questions. The resume (and any file question) goes straight to storage with an upload link before the form is sent. Used by the public
- * link (/apply/<token>) and by staff applying internally (pre-filled from their hub profile).
+ * link (/apply/<token>), the only way candidates apply.
  */
 
 type Upload = (fileName: string, size: number) => Promise<ActionResult<{ uploadId: string; url: string; contentType: string }>>;
@@ -22,15 +22,13 @@ async function put(url: string, file: File, contentType: string) {
   if (!res.ok) throw new Error("The file could not be uploaded. Please try again.");
 }
 
-export function ApplyForm({ fields, jobs, prefill, upload, extraUpload, submit, internal = false }: {
+export function ApplyForm({ fields, jobs, upload, extraUpload, submit }: {
   fields: RecFormField[];
   /** For a form linked to no job: the open jobs to choose from. */
   jobs?: { id: string; title: string; department: string }[];
-  prefill?: { name?: string; email?: string; phone?: string };
   upload: Upload;
   extraUpload?: ExtraUpload;
   submit: Submit;
-  internal?: boolean;
 }) {
   const [pending, start] = useTransition();
   const [error, setError] = useState<string | null>(null);
@@ -44,12 +42,8 @@ export function ApplyForm({ fields, jobs, prefill, upload, extraUpload, submit, 
     return (
       <div className="glass flex flex-col items-center gap-3 p-8 text-center" role="status" data-applied>
         <CheckCircle2 size={40} className="text-brand-green" aria-hidden />
-        <h2 className="text-xl font-bold text-ink">{internal ? "Application sent" : "Thank you for applying to MCCIA!"}</h2>
-        <p className="max-w-md text-sm text-muted">
-          {internal
-            ? "You can follow it under My applications."
-            : "We will review your application and contact you within 5-7 business days."}
-        </p>
+        <h2 className="text-xl font-bold text-ink">Thank you for applying to MCCIA!</h2>
+        <p className="max-w-md text-sm text-muted">We will review your application and contact you within 5-7 business days.</p>
       </div>
     );
   }
@@ -104,10 +98,10 @@ export function ApplyForm({ fields, jobs, prefill, upload, extraUpload, submit, 
           </select>
         </label>
       )}
-      <label className="block">{label("Full name", true)}<input className="input" name="name" required maxLength={120} autoComplete="name" defaultValue={prefill?.name} /></label>
+      <label className="block">{label("Full name", true)}<input className="input" name="name" required maxLength={120} autoComplete="name" /></label>
       <div className="grid gap-4 sm:grid-cols-2">
-        <label className="block">{label("Email", true)}<input className="input" name="email" type="email" required maxLength={200} autoComplete="email" defaultValue={prefill?.email} /></label>
-        <label className="block">{label("Phone", true)}<input className="input" name="phone" type="tel" required maxLength={20} autoComplete="tel" placeholder="+91 98765 43210" defaultValue={prefill?.phone} /></label>
+        <label className="block">{label("Email", true)}<input className="input" name="email" type="email" required maxLength={200} autoComplete="email" /></label>
+        <label className="block">{label("Phone", true)}<input className="input" name="phone" type="tel" required maxLength={20} autoComplete="tel" placeholder="+91 98765 43210" /></label>
       </div>
       <div className="block">
         {label("Resume (PDF or Word, up to 10 MB)", true)}
@@ -150,7 +144,7 @@ export function ApplyForm({ fields, jobs, prefill, upload, extraUpload, submit, 
 
       {error && <p className="alert alert-red" role="alert">{error}</p>}
       <button className="btn btn-primary w-full" disabled={pending}>{pending ? step || "Sending…" : "Submit application"}</button>
-      {!internal && <p className="text-center text-xs text-subtle">Your details are used only to consider you for this position at MCCIA.</p>}
+      <p className="text-center text-xs text-subtle">Your details are used only to consider you for this position at MCCIA.</p>
     </form>
   );
 }

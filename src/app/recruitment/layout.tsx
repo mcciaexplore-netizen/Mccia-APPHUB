@@ -4,7 +4,7 @@ import { recEnabled } from "@/lib/recruitment/flags";
 
 export const dynamic = "force-dynamic";
 
-/** Recruitment is two sections: (staff) at /recruitment (every signed-in staff member) and admin/ (recruiters). Off (REC_ENABLED) answers 404. */
+/** Recruitment (/recruitment, for HR and department managers; see dal.ts). Off (REC_ENABLED) answers 404. */
 export default function RecruitmentRootLayout({ children }: { children: React.ReactNode }) {
   if (!recEnabled()) notFound();
   return <ConfirmProvider>{children}</ConfirmProvider>;

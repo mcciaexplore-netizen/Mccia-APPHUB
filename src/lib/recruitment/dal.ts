@@ -8,14 +8,14 @@ import { needsOwnPassword, resolveAccess, type RecUser } from "./host-adapter";
 /**
  * Role protection for Recruitment. Pages use require*(), which redirect; server actions and route handlers use assert*(), which throw an
  * HttpError. Off (REC_ENABLED unset) looks like a page that does not exist; not signed in goes to the hub's sign-in.
- *   staff:      every signed-in hub user (the jobs board, applying, their own applications)
- *   recruiter:  someone who recruits for at least one department (department recruiters and global ones)
- *   global:     global recruiters only (Settings, cross-department figures)
+ *   recruiter:  HR Admin (and the Support / Super Admin): every department; a department manager: only theirs. Anyone else goes back to
+ *               the hub's home: Recruitment is not for other staff (external candidates use the public /apply form).
+ *   global:     HR Admin, Support Admin, Super Admin only (Settings)
  * A recruiter's queries are limited to their departments with inDepartments().
  */
 
 export type SessionUser = RecUser & { recruiter: boolean };
-type Section = "staff" | "recruiter" | "global";
+type Section = "recruiter" | "global";
 
 const withFlags = (u: RecUser): SessionUser => ({ ...u, recruiter: u.global || u.departmentIds.length > 0 });
 
@@ -25,12 +25,11 @@ async function page(section: Section): Promise<SessionUser> {
   if (a.status === "anonymous") redirect("/login");
   if (await needsOwnPassword()) redirect("/change-password");
   const u = withFlags(a.user);
-  if (section === "recruiter" && !u.recruiter) redirect("/recruitment");
-  if (section === "global" && !u.global) redirect(u.recruiter ? "/recruitment/admin" : "/recruitment");
+  if (!u.recruiter) redirect("/");
+  if (section === "global" && !u.global) redirect("/recruitment/admin");
   return u;
 }
 
-export const requireStaff = () => page("staff");
 export const requireRecruiter = () => page("recruiter");
 export const requireGlobal = () => page("global");
 
@@ -49,12 +48,11 @@ async function assert(section: Section): Promise<SessionUser> {
   if (a.status === "anonymous") throw new HttpError(401, "Please sign in again.");
   if (await needsOwnPassword()) throw new HttpError(403, "Choose your own password first: you are still using the temporary one.");
   const u = withFlags(a.user);
-  if (section === "recruiter" && !u.recruiter) throw new HttpError(403, "Recruiters only.");
-  if (section === "global" && !u.global) throw new HttpError(403, "Global recruiters only.");
+  if (!u.recruiter) throw new HttpError(403, "Recruitment is for HR and department managers only.");
+  if (section === "global" && !u.global) throw new HttpError(403, "HR Admin only.");
   return u;
 }
 
-export const assertStaff = () => assert("staff");
 export const assertRecruiter = () => assert("recruiter");
 export const assertGlobal = () => assert("global");
 

@@ -13,28 +13,31 @@ import { siteUrl as hostSiteUrl } from "@/lib/site-url";
  * else asks here, the same way DesignDesk and IVR-CRM do.
  */
 
-/** Hub roles that recruit for every department without being listed in Recruitment → Settings. */
-const GLOBAL_HUB_ROLES: readonly User["role"][] = ["head_admin", "super_admin", "hr_admin"];
+/** Hub roles with full access to every department (HR Admin, and the Support Admin and Super Admin). Everyone else needs a department. */
+export const GLOBAL_HUB_ROLES: readonly User["role"][] = ["head_admin", "super_admin", "hr_admin"];
 
 export type RecUser = {
   id: string; name: string; email: string; phone: string | null; hubRole: User["role"]; designation: string | null;
-  /** Recruits for every department. */
+  /** HR Admin (or Support / Super Admin): every department, and Settings. */
   global: boolean;
-  /** The departments they recruit for (every active one when global). */
+  /** The departments they may see: every active one when global, else the ones they manage (Recruitment → Settings). */
   departmentIds: string[];
 };
 export type Access = { status: "anonymous" } | { status: "ok"; user: RecUser };
 export type Person = { id: string; name: string; email: string };
 
-/** Who is asking, and which departments they recruit for. Any signed-in hub user is "ok" (staff); recruiters also get departments. */
+/**
+ * Who is asking, and which departments they may see. Any signed-in hub user is "ok"; only HR Admin (and the Support / Super Admin) and
+ * department managers have departments, and only they may open Recruitment (dal.ts).
+ */
 export const resolveAccess = cache(async (): Promise<Access> => {
   const host = await hostCurrentUser();
   if (!host) return { status: "anonymous" };
-  const rows = rowsOf<{ department_id: string | null }>(await db.execute(sql`select department_id from rec_dept_admins where user_id = ${host.id}`));
-  const global = GLOBAL_HUB_ROLES.includes(host.role) || rows.some((r) => r.department_id === null);
+  const global = GLOBAL_HUB_ROLES.includes(host.role);
   const departmentIds = global
     ? rowsOf<{ id: string }>(await db.execute(sql`select id from rec_departments where is_active`)).map((r) => r.id)
-    : rows.map((r) => r.department_id).filter((x): x is string => !!x);
+    : rowsOf<{ id: string }>(await db.execute(sql`
+        select a.department_id as id from rec_dept_admins a join rec_departments d on d.id = a.department_id where a.user_id = ${host.id} and d.is_active`)).map((r) => r.id);
   return {
     status: "ok",
     user: { id: host.id, name: host.name, email: host.email, phone: host.phone ?? null, hubRole: host.role, designation: host.designation ?? null, global, departmentIds },
@@ -69,13 +72,13 @@ export async function activePerson(id: string): Promise<Person | null> {
   return p ?? null;
 }
 
-/** The hub users who should hear about a department's hiring: its recruiters, then the global ones; with none, the HR Admin and Support Admin. */
+/** The hub users who hear about a department's hiring: its department managers, and the HR Admin. With none of either, the Support Admin. */
 export async function recruitersFor(departmentId: string): Promise<Person[]> {
-  const rows = rowsOf<Person>(await db.execute(sql`
+  const managers = rowsOf<Person>(await db.execute(sql`
     select distinct u.id, u.name, u.email from rec_dept_admins a join users u on u.id = a.user_id
-    where (a.department_id = ${departmentId} or a.department_id is null) and u.is_active and u.status = 'approved'`));
-  if (rows.length) return rows;
-  return hrAdmins();
+    where a.department_id = ${departmentId} and u.is_active and u.status = 'approved'`));
+  const byId = new Map([...managers, ...(await hrAdmins())].map((p) => [p.id, p]));
+  return [...byId.values()];
 }
 
 /** The hub's HR Admin and Support Admins. */

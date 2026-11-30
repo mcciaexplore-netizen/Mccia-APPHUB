@@ -34,19 +34,31 @@ export async function setDepartmentActive(id: string, active: boolean): Promise<
   await db.execute(sql`update rec_departments set is_active = ${active}, updated_at = now() where id = ${id}`);
 }
 
-export type Recruiter = { id: string; userId: string; name: string; email: string; departmentId: string | null; departmentName: string | null };
+/** Deletes a department that has no jobs (its managers go with it). One with jobs is deactivated instead, so their records stay. */
+export async function deleteDepartment(id: string): Promise<"deleted" | "deactivated"> {
+  const [x] = rowsOf<{ n: number }>(await db.execute(sql`select count(*)::int as n from rec_jobs where department_id = ${id}`));
+  if (x.n > 0) {
+    await setDepartmentActive(id, false);
+    return "deactivated";
+  }
+  await db.execute(sql`delete from rec_departments where id = ${id}`);
+  return "deleted";
+}
+
+/** A department manager: one person for one department (someone managing two departments has two rows). */
+export type Recruiter = { id: string; userId: string; name: string; email: string; departmentId: string; departmentName: string };
 
 export async function listRecruiters(): Promise<Recruiter[]> {
   return rowsOf<Record<string, unknown>>(await db.execute(sql`
     select a.id, a.user_id, u.name, u.email, a.department_id, d.name as department_name
-    from rec_dept_admins a join users u on u.id = a.user_id left join rec_departments d on d.id = a.department_id
-    order by u.name, d.name nulls first`)).map((r) => ({
-    id: String(r.id), userId: String(r.user_id), name: String(r.name), email: String(r.email), departmentId: (r.department_id as string) ?? null, departmentName: (r.department_name as string) ?? null,
+    from rec_dept_admins a join users u on u.id = a.user_id join rec_departments d on d.id = a.department_id
+    order by d.name, u.name`)).map((r) => ({
+    id: String(r.id), userId: String(r.user_id), name: String(r.name), email: String(r.email), departmentId: String(r.department_id), departmentName: String(r.department_name),
   }));
 }
 
-/** Makes someone a recruiter: global (departmentId null) or for one department. Already so: nothing changes. */
-export async function addRecruiter(userId: string, departmentId: string | null, by: string): Promise<void> {
+/** Makes someone a department's manager. Already so: nothing changes. */
+export async function addRecruiter(userId: string, departmentId: string, by: string): Promise<void> {
   await db.execute(sql`insert into rec_dept_admins (user_id, department_id, created_by_id) values (${userId}, ${departmentId}, ${by}) on conflict do nothing`);
 }
 

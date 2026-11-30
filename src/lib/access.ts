@@ -7,6 +7,7 @@ import { hideApprovalsCard } from "@/lib/approvals/flags";
 import { isSuper } from "@/lib/rbac";
 import { sitePath } from "@/lib/site-url";
 import { embeddedHubPath } from "@/lib/paymentdesk/paymentdesk.manifest";
+import { withRecruitmentTile } from "@/lib/recruitment/tile";
 
 /**
  * What the hub is allowed to know about an app. The URL of an outside application is deliberately absent. `ssoSlug` is set only for an
@@ -19,13 +20,14 @@ export type HubApp = { id: string; name: string; description: string | null; ico
 
 /**
  * Apps this user may open: active apps in active departments. The Support Admin and the Super Admin get all of them; everyone else (an Admin included)
- * only the apps an admin has ticked for them. This is the single source of truth for hub visibility.
+ * only the apps an admin has ticked for them. This is the single source of truth for hub visibility. One exception: the Recruitment tile
+ * follows its own rule (HR Admin and department managers only; src/lib/recruitment/tile.ts).
  */
 export const getAccessibleApps = cache(async (user: Pick<User, "id" | "role">): Promise<HubApp[]> => {
   const cols = { id: apps.id, name: apps.name, description: apps.description, icon: apps.icon, departmentId: apps.departmentId, status: apps.status, ssoEnabled: apps.ssoEnabled, ssoSlug: apps.ssoSlug, url: apps.url };
   const live = and(eq(apps.isActive, true), eq(departments.isActive, true), hideApprovalsCard());
   const base = db.select(cols).from(apps).innerJoin(departments, eq(departments.id, apps.departmentId));
-  const rows = isSuper(user)
+  const granted = isSuper(user)
     ? await base.where(live).orderBy(asc(apps.sortOrder), asc(apps.name))
     : await db
         .select(cols)
@@ -34,6 +36,10 @@ export const getAccessibleApps = cache(async (user: Pick<User, "id" | "role">): 
         .innerJoin(userAppAccess, and(eq(userAppAccess.appId, apps.id), eq(userAppAccess.userId, user.id)))
         .where(live)
         .orderBy(asc(apps.sortOrder), asc(apps.name));
+  const rows = await withRecruitmentTile(user, granted, async () => {
+    const all = await db.select(cols).from(apps).innerJoin(departments, eq(departments.id, apps.departmentId)).where(live);
+    return all.find((a) => /^\/recruitment\/?$/.test(a.url)) ?? null;
+  });
   return rows.map(({ ssoEnabled, ssoSlug, url, ...a }): HubApp => ({ ...a, ssoSlug: ssoEnabled ? ssoSlug : null, path: sitePath(url) ?? embeddedHubPath(url) }));
 });
 

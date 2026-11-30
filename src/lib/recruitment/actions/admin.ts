@@ -7,7 +7,7 @@ import { screenCandidate } from "../ai";
 import { addNote, getCandidate, setStage } from "../candidates";
 import { assertGlobal, assertRecruiter, checkDepartment, inDepartments, RecError, run, type ActionResult, type SessionUser } from "../dal";
 import { db, rowsOf } from "../db";
-import { addRecruiter, removeRecruiter, saveDepartment, setDepartmentActive } from "../departments";
+import { addRecruiter, deleteDepartment, removeRecruiter, saveDepartment, setDepartmentActive } from "../departments";
 import { deleteForm, getForm, saveForm } from "../forms";
 import { activePerson, searchPeople, type Person } from "../host-adapter";
 import { cancelInterview, getInterview, recordFeedback, scheduleInterview } from "../interviews";
@@ -249,24 +249,32 @@ export async function setDepartmentActiveAction(id: string, active: boolean): Pr
   }, active ? "Department reactivated." : "Department deactivated.");
 }
 
-export async function addRecruiterAction(userId: string, departmentId: string | null): Promise<ActionResult> {
+export async function deleteDepartmentAction(id: string): Promise<ActionResult<"deleted" | "deactivated">> {
+  return run(async () => {
+    await assertGlobal();
+    const r = await deleteDepartment(uuid.parse(id));
+    refresh("/recruitment/admin/settings");
+    return r;
+  });
+}
+
+/** Makes a hub user a department's manager: they see that department's jobs, candidates, interviews and offers (and its tile). */
+export async function addRecruiterAction(userId: string, departmentId: string): Promise<ActionResult> {
   return run(async () => {
     const u = await assertGlobal();
     const p = await activePerson(uuid.parse(userId));
     if (!p) throw new RecError("Choose a person from the App Hub.");
-    await addRecruiter(p.id, departmentId ? uuid.parse(departmentId) : null, u.id);
+    const dept = uuid.parse(departmentId);
+    const [d] = rowsOf<{ id: string }>(await db.execute(sql`select id from rec_departments where id = ${dept} and is_active`));
+    if (!d) throw new RecError("Choose an active department.");
+    await addRecruiter(p.id, d.id, u.id);
     refresh("/recruitment/admin/settings");
-  }, "Recruiter added.");
+  }, "Department manager added.");
 }
 
 export async function removeRecruiterAction(id: string): Promise<ActionResult> {
   return run(async () => {
-    const u = await assertGlobal();
-    const [row] = rowsOf<{ user_id: string }>(await db.execute(sql`select user_id from rec_dept_admins where id = ${uuid.parse(id)}`));
-    if (row?.user_id === u.id && !["head_admin", "super_admin", "hr_admin"].includes(u.hubRole)) {
-      const [n] = rowsOf<{ n: number }>(await db.execute(sql`select count(*)::int as n from rec_dept_admins where user_id = ${u.id} and department_id is null`));
-      if (n.n <= 1) throw new RecError("You can't remove your own global access.");
-    }
+    await assertGlobal();
     await removeRecruiter(uuid.parse(id));
     refresh("/recruitment/admin/settings");
   }, "Access removed.");

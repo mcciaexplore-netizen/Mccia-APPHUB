@@ -6,7 +6,7 @@ import { EMAIL_KEYS, EMAIL_LABEL, getEmailTemplates, getRoundNames } from "@/lib
 
 export const metadata = { title: "Settings · Recruitment Admin · MCCIA App Hub" };
 
-/** Departments, who recruits (global or per department), interview round names and candidate email templates. Global admins only. */
+/** Departments, department managers, interview round names and candidate email templates. HR Admin (and the Support / Super Admin) only. */
 export default async function Settings() {
   await requireGlobal();
   const [departments, recruiters, rounds, emails] = await Promise.all([listDepartments(), listRecruiters(), getRoundNames(), getEmailTemplates()]);

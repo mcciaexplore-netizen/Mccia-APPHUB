@@ -182,16 +182,6 @@ export async function addNote(candidateId: string, text: string, actor: { id: st
   await logActivity({ candidateId, jobId: c.jobId, departmentId: c.departmentId, actor, kind: "note", message: text });
 }
 
-/** A staff member's own applications (applied while signed in), newest first. */
-export async function myApplications(userId: string): Promise<(CandidateRow & { nextInterview: Date | null })[]> {
-  return rowsOf<Record<string, unknown>>(await db.execute(sql`
-    select c.id, c.name, c.email, c.phone, c.job_id, c.department_id, c.status, null::int as ai_score, null::text as ai_recommendation, c.is_internal, c.created_at,
-      c.status_changed_at, c.experience_years, c.current_company, j.title as job_title, d.name as department,
-      (select min(i.scheduled_at) from rec_interviews i where i.candidate_id = c.id and i.status = 'scheduled' and i.scheduled_at > now()) as next_interview
-    from rec_candidates c join rec_jobs j on j.id = c.job_id join rec_departments d on d.id = c.department_id
-    where c.applicant_user_id = ${userId} order by c.created_at desc`)).map((x) => ({ ...toRow(x), nextInterview: x.next_interview ? new Date(x.next_interview as string) : null }));
-}
-
 /** The CSV of a candidate list (recruiters' Export). Cells that look like formulas are made safe for spreadsheets. */
 export function candidatesCsv(rows: CandidateRow[]): string {
   const cell = (v: string | number | null) => {

@@ -2,13 +2,13 @@
 
 import { useState } from "react";
 import { useConfirm } from "@/components/ConfirmDialog";
-import { addRecruiterAction, removeRecruiterAction, saveDepartmentAction, saveEmailTemplatesAction, saveRoundNamesAction, setDepartmentActiveAction } from "@/lib/recruitment/actions/admin";
+import { addRecruiterAction, deleteDepartmentAction, removeRecruiterAction, saveDepartmentAction, saveEmailTemplatesAction, saveRoundNamesAction, setDepartmentActiveAction } from "@/lib/recruitment/actions/admin";
 import { PersonPicker } from "./Dialogs";
 import { Badge } from "./ui";
 import { useAct } from "./use-act";
 
 type Dept = { id: string; name: string; description: string | null; headUserId: string | null; headName: string | null; isActive: boolean };
-type Recruiter = { id: string; userId: string; name: string; email: string; departmentId: string | null; departmentName: string | null };
+type Recruiter = { id: string; userId: string; name: string; email: string; departmentId: string; departmentName: string };
 type Person = { id: string; name: string; email: string };
 type Email = { key: string; label: string; subject: string; body: string };
 
@@ -16,6 +16,7 @@ const label = (t: string) => <span className="label-xs mb-1 block">{t}</span>;
 
 function DepartmentRow({ d }: { d: Dept }) {
   const { pending, act } = useAct();
+  const confirm = useConfirm();
   const [edit, setEdit] = useState(false);
   const [name, setName] = useState(d.name);
   const [description, setDescription] = useState(d.description ?? "");
@@ -29,6 +30,8 @@ function DepartmentRow({ d }: { d: Dept }) {
         <td><div className="flex justify-end gap-1.5">
           <button type="button" className="btn btn-ghost btn-sm" onClick={() => setEdit(true)}>Edit</button>
           <button type="button" className="btn btn-ghost btn-sm" disabled={pending} onClick={() => act(() => setDepartmentActiveAction(d.id, !d.isActive))}>{d.isActive ? "Deactivate" : "Reactivate"}</button>
+          <button type="button" className="btn btn-ghost btn-sm text-brand-red" disabled={pending}
+            onClick={async () => { if (await confirm({ title: `Delete ${d.name}?`, message: "Its managers lose access. A department that has jobs is deactivated instead, so its records stay.", confirmLabel: "Delete", danger: true })) act(() => deleteDepartmentAction(d.id), { done: "Done." }); }}>Delete</button>
         </div></td>
       </tr>
     );
@@ -67,33 +70,33 @@ function Departments({ departments }: { departments: Dept[] }) {
 function Recruiters({ recruiters, departments }: { recruiters: Recruiter[]; departments: Dept[] }) {
   const { pending, act } = useAct();
   const confirm = useConfirm();
+  const active = departments.filter((d) => d.isActive);
   const [who, setWho] = useState<Person | null>(null);
-  const [scope, setScope] = useState("global");
+  const [dept, setDept] = useState(active[0]?.id ?? "");
   return (
     <section className="space-y-3">
-      <p className="text-sm text-muted">A <b>global admin</b> recruits for every department and can change these settings. A <b>department admin</b> sees only that department&apos;s jobs, candidates, interviews and offers. The hub&apos;s Support Admin, Super Admin and HR Admin are global without being listed.</p>
+      <p className="text-sm text-muted">A <b>department manager</b> opens Recruitment and sees only their department&apos;s jobs, candidates, interviews and offers (not Settings). Someone can manage more than one department. The HR Admin (and the Support Admin and Super Admin) see every department without being listed. Nobody else has Recruitment.</p>
       <div className="table-wrap"><table>
-        <thead><tr><th>Person</th><th>Access</th><th className="text-right" /></tr></thead>
+        <thead><tr><th>Manager</th><th>Department</th><th className="text-right" /></tr></thead>
         <tbody>
           {recruiters.map((r) => (
             <tr key={r.id}>
               <td className="font-semibold">{r.name}<span className="block text-xs font-normal text-subtle">{r.email}</span></td>
-              <td>{r.departmentId ? <Badge tone="blue">Department admin: {r.departmentName}</Badge> : <Badge tone="purple">Global admin</Badge>}</td>
+              <td><Badge tone="blue">{r.departmentName}</Badge></td>
               <td className="text-right"><button type="button" className="btn btn-ghost btn-sm text-brand-red" disabled={pending}
-                onClick={async () => { if (await confirm({ title: `Remove ${r.name}'s access?`, message: r.departmentId ? `They will no longer recruit for ${r.departmentName}.` : "They will no longer be a global admin.", confirmLabel: "Remove", danger: true })) act(() => removeRecruiterAction(r.id)); }}>Remove access</button></td>
+                onClick={async () => { if (await confirm({ title: `Remove ${r.name}'s access?`, message: `They will no longer see ${r.departmentName} in Recruitment.`, confirmLabel: "Remove", danger: true })) act(() => removeRecruiterAction(r.id)); }}>Remove access</button></td>
             </tr>
           ))}
           {recruiters.length === 0 && <tr><td colSpan={3} className="text-subtle">Nobody yet.</td></tr>}
         </tbody>
       </table></div>
-      <form className="glass grid gap-3 p-4 sm:grid-cols-[1.4fr_1fr_auto] sm:items-end" onSubmit={(e) => { e.preventDefault(); if (who) act(() => addRecruiterAction(who.id, scope === "global" ? null : scope), { after: () => setWho(null) }); }}>
-        <div>{label("Person")}<PersonPicker label="Person" value={who} onPick={setWho} /></div>
-        <label>{label("Access")}
-          <select className="input" value={scope} onChange={(e) => setScope(e.target.value)}>
-            <option value="global">Global admin (all departments)</option>
-            {departments.filter((d) => d.isActive).map((d) => <option key={d.id} value={d.id}>Department admin: {d.name}</option>)}
+      <form className="glass grid gap-3 p-4 sm:grid-cols-[1.4fr_1fr_auto] sm:items-end" onSubmit={(e) => { e.preventDefault(); if (who && dept) act(() => addRecruiterAction(who.id, dept), { after: () => setWho(null) }); }}>
+        <div>{label("App Hub user")}<PersonPicker label="App Hub user" value={who} onPick={setWho} /></div>
+        <label>{label("Manages")}
+          <select className="input" value={dept} onChange={(e) => setDept(e.target.value)}>
+            {active.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
           </select></label>
-        <button className="btn btn-primary btn-sm" disabled={pending || !who}>Add</button>
+        <button className="btn btn-primary btn-sm" disabled={pending || !who || !dept}>Add manager</button>
       </form>
     </section>
   );
@@ -131,12 +134,12 @@ function Emails({ initial }: { initial: Email[] }) {
 
 const TABS = [
   { key: "departments", label: "Departments" },
-  { key: "admins", label: "Department admins" },
-  { key: "rounds", label: "Interview templates" },
-  { key: "emails", label: "Email templates" },
+  { key: "admins", label: "Department Managers" },
+  { key: "rounds", label: "Interview Templates" },
+  { key: "emails", label: "Email Templates" },
 ] as const;
 
-/** Recruitment → Settings (global admins): departments, who recruits, round names, candidate emails. */
+/** Recruitment → Settings (HR Admin): departments, department managers, round names, candidate emails. */
 export function SettingsView({ departments, recruiters, rounds, emails }: { departments: Dept[]; recruiters: Recruiter[]; rounds: string[]; emails: Email[] }) {
   const [tab, setTab] = useState<(typeof TABS)[number]["key"]>("departments");
   return (

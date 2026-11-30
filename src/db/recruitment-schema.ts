@@ -7,8 +7,8 @@ import { sql } from "drizzle-orm";
  * the hub can delete users, and a hiring record must outlive them. The rec_ tables reference each other with foreign keys. Files (resumes,
  * offer letters) live in Supabase Storage, private bucket recruitment-files.
  *
- * Who may manage what: rec_dept_admins. A row with a department is that department's recruiter; a row without one is a global recruiter
- * (every department). The hub's Support Admin, Super Admin and HR Admin are global recruiters without a row.
+ * Who may manage what: rec_dept_admins, one row per department manager and department. The hub's HR Admin, Support Admin and Super Admin
+ * see every department without a row. (A row without a department, from the first version, is ignored.)
  *
  * The production driver has no transactions: every write stands on its own, and the code orders them so a half-done step is harmless.
  */
