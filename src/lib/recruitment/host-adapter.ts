@@ -1,0 +1,119 @@
+import "server-only";
+import { cache } from "react";
+import { and, asc, eq, ilike, inArray, or, sql } from "drizzle-orm";
+import { db, rowsOf } from "./db";
+import { users, type User } from "@/db/schema";
+import { getCurrentUser as hostCurrentUser } from "@/lib/permissions";
+import { notifyUsers } from "@/lib/notifications";
+import { escapeHtml, sendMail as hostSendMail, type MailResult } from "@/lib/mail";
+import { siteUrl as hostSiteUrl } from "@/lib/site-url";
+
+/**
+ * The only file in the Recruitment module that knows about the host: its session, its users, notifications, email and address. Everything
+ * else asks here, the same way DesignDesk and IVR-CRM do.
+ */
+
+/** Hub roles that recruit for every department without being listed in Recruitment → Settings. */
+const GLOBAL_HUB_ROLES: readonly User["role"][] = ["head_admin", "super_admin", "hr_admin"];
+
+export type RecUser = {
+  id: string; name: string; email: string; phone: string | null; hubRole: User["role"]; designation: string | null;
+  /** Recruits for every department. */
+  global: boolean;
+  /** The departments they recruit for (every active one when global). */
+  departmentIds: string[];
+};
+export type Access = { status: "anonymous" } | { status: "ok"; user: RecUser };
+export type Person = { id: string; name: string; email: string };
+
+/** Who is asking, and which departments they recruit for. Any signed-in hub user is "ok" (staff); recruiters also get departments. */
+export const resolveAccess = cache(async (): Promise<Access> => {
+  const host = await hostCurrentUser();
+  if (!host) return { status: "anonymous" };
+  const rows = rowsOf<{ department_id: string | null }>(await db.execute(sql`select department_id from rec_dept_admins where user_id = ${host.id}`));
+  const global = GLOBAL_HUB_ROLES.includes(host.role) || rows.some((r) => r.department_id === null);
+  const departmentIds = global
+    ? rowsOf<{ id: string }>(await db.execute(sql`select id from rec_departments where is_active`)).map((r) => r.id)
+    : rows.map((r) => r.department_id).filter((x): x is string => !!x);
+  return {
+    status: "ok",
+    user: { id: host.id, name: host.name, email: host.email, phone: host.phone ?? null, hubRole: host.role, designation: host.designation ?? null, global, departmentIds },
+  };
+});
+
+/** Whether the person is still on the temporary password they were emailed. */
+export const needsOwnPassword = async () => !!(await hostCurrentUser())?.mustChangePassword;
+
+/** Active hub users whose name or email contains `q`: the interviewer and recruiter pickers. At most `limit`. */
+export async function searchPeople(q: string, limit = 10): Promise<Person[]> {
+  const like = `%${q.trim().replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+  return db
+    .select({ id: users.id, name: users.name, email: users.email })
+    .from(users)
+    .where(and(eq(users.isActive, true), eq(users.status, "approved"), or(ilike(users.name, like), ilike(users.email, like))))
+    .orderBy(asc(users.name))
+    .limit(limit);
+}
+
+/** These hub users (active or not), by id. */
+export async function peopleByIds(ids: (string | null | undefined)[]): Promise<Map<string, Person>> {
+  const want = [...new Set(ids.filter((x): x is string => !!x))];
+  if (!want.length) return new Map();
+  const rows = await db.select({ id: users.id, name: users.name, email: users.email }).from(users).where(inArray(users.id, want));
+  return new Map(rows.map((r) => [r.id, r]));
+}
+
+/** Whether this is an active hub user (an interviewer, a recruiter). */
+export async function activePerson(id: string): Promise<Person | null> {
+  const [p] = await db.select({ id: users.id, name: users.name, email: users.email }).from(users).where(and(eq(users.id, id), eq(users.isActive, true), eq(users.status, "approved"))).limit(1);
+  return p ?? null;
+}
+
+/** The hub users who should hear about a department's hiring: its recruiters, then the global ones; with none, the HR Admin and Support Admin. */
+export async function recruitersFor(departmentId: string): Promise<Person[]> {
+  const rows = rowsOf<Person>(await db.execute(sql`
+    select distinct u.id, u.name, u.email from rec_dept_admins a join users u on u.id = a.user_id
+    where (a.department_id = ${departmentId} or a.department_id is null) and u.is_active and u.status = 'approved'`));
+  if (rows.length) return rows;
+  return hrAdmins();
+}
+
+/** The hub's HR Admin and Support Admins. */
+export async function hrAdmins(): Promise<Person[]> {
+  return db
+    .select({ id: users.id, name: users.name, email: users.email })
+    .from(users)
+    .where(and(inArray(users.role, ["hr_admin", "head_admin"]), eq(users.isActive, true), eq(users.status, "approved")));
+}
+
+/** The hub bell. Never throws. `link` is a page of this site. */
+export async function notify(notices: { userId: string; title: string; body?: string; link?: string; key: string }[]): Promise<void> {
+  if (!notices.length) return;
+  try {
+    await notifyUsers(notices.map((n) => ({ userId: n.userId, kind: "recruitment", title: n.title, body: n.body ?? null, link: n.link ?? null, dedupeKey: `rec:${n.key}` })));
+  } catch {
+    // a missed bell never fails the action
+  }
+}
+
+/** Email through the hub's SMTP settings. Plain text is turned into simple HTML (links made clickable). Never throws. */
+export async function sendMail(to: string, subject: string, text: string): Promise<MailResult> {
+  const html = `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.55;color:#0f172a">${text
+    .split("\n")
+    .map((line) => (/^https?:\/\//.test(line.trim()) ? `<a href="${escapeHtml(line.trim())}">${escapeHtml(line.trim())}</a>` : escapeHtml(line)))
+    .join("<br>")}</div>`;
+  try {
+    return await hostSendMail(to, subject, html);
+  } catch {
+    return "failed";
+  }
+}
+
+/** This site's address, for links in emails; empty when it is not set. */
+export const siteUrl = () => {
+  try {
+    return hostSiteUrl();
+  } catch {
+    return "";
+  }
+};

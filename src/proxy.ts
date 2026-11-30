@@ -17,6 +17,9 @@ import { ADMIN_COOKIE, ADMIN_IDLE, SESSION_COOKIE, cookieOptions, sign, verify }
  * DesignDesk's review and tracking links (/review/<token>, /track/<token>, and the review's file under /api/design/public/) work without a
  * hub sign-in: the token in the address is the key, and each page checks it itself (src/lib/design/tokens.ts).
  */
+// Recruitment's public application form (/apply/<token>), a candidate's offer page (/offer/<token>) and its letter: the token is the key,
+// and each checks it itself (src/lib/recruitment/forms.ts, offers.ts).
+const REC_PUBLIC_PATH = /^\/(?:apply\/[A-Za-z0-9_-]{16,64}|offer\/[A-Za-z0-9_-]{16,64}|api\/recruitment\/offer\/[A-Za-z0-9_-]{16,64}\/letter)$/;
 const DESIGN_PUBLIC_PATH = /^\/(?:review\/[A-Za-z0-9_-]{20,100}|track\/[A-Za-z0-9.-]{6,80}|api\/design\/public\/review\/[A-Za-z0-9_-]{20,100}\/file)$/;
 const DRIVER_PATH = /^\/(?:cabs\/driver(?:\/.*)?|cabs\/driver-login|api\/cabs\/(?:driver-access|driver-login|driver-logout|driver-me|driver\/availability|driver\/rides|location|rides\/[^/]+\/(?:otp\/verify|start|complete)))$/;
 
@@ -31,7 +34,7 @@ export function proxy(req: NextRequest) {
   if (pathname === "/login" || pathname === "/set-password" || pathname === "/forgot-password" || pathname === "/reset-password") return NextResponse.next();
 
   const session = verify(req.cookies.get(SESSION_COOKIE)?.value, "session");
-  if (!session) return DRIVER_PATH.test(pathname) || DESIGN_PUBLIC_PATH.test(pathname) ? NextResponse.next() : to(`/login?next=${here}`);
+  if (!session) return DRIVER_PATH.test(pathname) || DESIGN_PUBLIC_PATH.test(pathname) || REC_PUBLIC_PATH.test(pathname) ? NextResponse.next() : to(`/login?next=${here}`);
 
   const unlock = verify(req.cookies.get(ADMIN_COOKIE)?.value, "admin");
   const unlocked = !!unlock && unlock.u === session.u;

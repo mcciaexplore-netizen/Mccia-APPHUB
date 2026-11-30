@@ -393,6 +393,13 @@
       "when": 1795759073319,
       "tag": "0055_user_avatar",
       "breakpoints": true
+    },
+    {
+      "idx": 56,
+      "version": "7",
+      "when": 1796036540000,
+      "tag": "0056_recruitment",
+      "breakpoints": true
     }
   ]
 }
