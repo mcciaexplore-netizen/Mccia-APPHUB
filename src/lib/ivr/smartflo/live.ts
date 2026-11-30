@@ -8,6 +8,7 @@ import { toIstDateString } from "@/lib/ivr/time";
 import { normalizeCdr, normalizeLive, normalizeUserAsAgent } from "./normalize";
 import {
   SmartfloError,
+  SmartfloRateLimitError,
   type AgentCallInput,
   type ClickToCallInput,
   type SfAgent,
@@ -19,8 +20,46 @@ import {
 export type SmartfloCredentials = { email: string; password: string } | { token: string };
 
 type Rec = Record<string, unknown>;
+/**
+ * Rate limiting. Smartflo answers 429 when asked too often. A 429 is waited out (its Retry-After, else 30 s, 60 s, 120 s) up to three
+ * times, but only by calls that pass a `deadline` (the background sync) and only while the wait fits before it: a click-to-call is never
+ * held up. Once a 429 could not be waited out, this instance asks Smartflo nothing more until the pause ends (`smartfloPausedUntil`).
+ */
+const BACKOFF_MS = [30_000, 60_000, 120_000];
+const pause = globalThis as unknown as { __sfPausedUntil?: number };
+
+/** Epoch ms until which this instance should leave Smartflo alone (0 when it may ask). */
+export function smartfloPausedUntil(): number {
+  return pause.__sfPausedUntil && pause.__sfPausedUntil > Date.now() ? pause.__sfPausedUntil : 0;
+}
+
+export function pauseSmartflo(until: Date) {
+  pause.__sfPausedUntil = Math.max(pause.__sfPausedUntil ?? 0, until.getTime());
+}
+
+/** Retry-After in ms: whole seconds or an HTTP date. */
+function retryAfterMs(res: Response): number | null {
+  const h = res.headers.get("retry-after");
+  if (!h) return null;
+  const n = Number(h);
+  if (Number.isFinite(n) && n >= 0) return n * 1000;
+  const t = Date.parse(h);
+  return Number.isNaN(t) ? null : Math.max(0, t - Date.now());
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/** 1–3 s before each background request, so instances and pages do not hit Smartflo in step. */
+const jitter = () => sleep(1000 + Math.random() * 2000);
+
 /** How long one Smartflo request may take. A request that hangs would otherwise hold the sync until the platform kills it, with no error saved. */
 const REQUEST_TIMEOUT_MS = 25_000;
+
+/** A single 429, before any waiting. */
+class RateLimited extends Error {
+  constructor(public retryAfterMs: number | null) {
+    super("Smartflo 429");
+  }
+}
 
 async function sfFetch(url: string | URL, init: RequestInit): Promise<Response> {
   try {
@@ -126,7 +165,28 @@ export class LiveSmartflo implements SmartfloProvider {
     if (hit && hit.bearer !== this.bearer) await storeAuth(this.cacheKey, { ...hit, bearer: this.bearer });
   }
 
-  private async request<T>(path: string, init: RequestInit & { query?: Rec } = {}): Promise<T> {
+  private async request<T>(path: string, init: RequestInit & { query?: Rec; deadline?: number } = {}): Promise<T> {
+    const { deadline, ...rest } = init;
+    for (let retry = 0; ; retry++) {
+      const paused = smartfloPausedUntil();
+      if (paused) throw new SmartfloRateLimitError(new Date(paused));
+      try {
+        return await this.requestOnce<T>(path, rest);
+      } catch (e) {
+        if (!(e instanceof RateLimited)) throw e;
+        const wait = e.retryAfterMs ?? BACKOFF_MS[Math.min(retry, BACKOFF_MS.length - 1)];
+        const retryAt = new Date(Date.now() + wait);
+        if (retry >= BACKOFF_MS.length || !deadline || retryAt.getTime() > deadline) {
+          pauseSmartflo(retryAt);
+          throw new SmartfloRateLimitError(retryAt);
+        }
+        console.warn(`[smartflo] ${path}: 429, retry ${retry + 1} of ${BACKOFF_MS.length} in ${Math.round(wait / 1000)} s`);
+        await sleep(wait);
+      }
+    }
+  }
+
+  private async requestOnce<T>(path: string, init: RequestInit & { query?: Rec } = {}): Promise<T> {
     const url = new URL(`${env.smartfloBase}${path}`);
     for (const [k, v] of Object.entries(init.query ?? {})) {
       if (v === undefined || v === null || v === "") continue;
@@ -164,6 +224,7 @@ export class LiveSmartflo implements SmartfloProvider {
     } catch {
       body = text;
     }
+    if (res.status === 429) throw new RateLimited(retryAfterMs(res));
     if (!res.ok) {
       const msg = typeof body === "object" && body ? String((body as Rec).message ?? (body as Rec).error ?? "") : "";
       throw new SmartfloError(`Smartflo ${path} failed (${res.status}) ${msg}`.trim(), res.status);
@@ -207,12 +268,14 @@ export class LiveSmartflo implements SmartfloProvider {
     return out;
   }
 
-  async listCalls({ from, to }: { from: Date; to: Date }): Promise<SfCall[]> {
+  async listCalls({ from, to }: { from: Date; to: Date }, opts: { deadline?: number } = {}): Promise<SfCall[]> {
     const out: SfCall[] = [];
     const limit = 100;
     for (let page = 1; page <= 200; page++) {
+      await jitter();
       const res = await this.request<{ results?: Rec[] }>("/v1/call/records", {
         query: { from_date: istStamp(from), to_date: istStamp(to), page, limit },
+        deadline: opts.deadline,
       });
       const rows = res.results ?? [];
       for (const r of rows) {
