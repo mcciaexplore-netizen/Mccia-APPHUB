@@ -36,7 +36,7 @@ export async function applyWfh(user: { id: string; name: string }, input: { date
   const data = await loadDays([user.id], input.date, input.date);
   const v = viewOf(data, user.id, input.date, today);
   if (v.kind !== "working") throw new AttError(`${formatDay(input.date)} is not a working day.`);
-  if (v.leave?.half === "none") throw new AttError(`You are on leave on ${formatDay(input.date)}.`);
+  if (v.leave) throw new AttError(`You are on leave on ${formatDay(input.date)}${v.leave.half === "none" ? "" : " (half day)"}. Work from home already counts as a half-day leave.`);
   const rec = recordOf(data, user.id, input.date);
   if (rec?.checkInTime && !rec.isWfh) throw new AttError("You have already checked in at the office today.");
   const pendingLeave = await db

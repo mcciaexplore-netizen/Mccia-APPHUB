@@ -7,7 +7,7 @@ import { AttError } from "./dal";
 import { getSettings, profileOf } from "./config";
 import { loadDays, viewOf } from "./days";
 import { activeUserIds, peopleByIds } from "./host-adapter";
-import { syncBalance } from "./leave";
+import { bookWfhHalfDay, syncBalance } from "./leave";
 import { notifyDecision } from "./notify";
 import { computeDay } from "./checkin-rules";
 import { expiryFor } from "./compoff";
@@ -100,7 +100,7 @@ async function items(s: Scope): Promise<InboxItem[]> {
       attachment: !!r.attachmentUrl,
     })),
     ...early.map((r) => ({ ...base(r), kind: "early" as const, title: "Check out early", when: formatDay(r.date), detail: "Before the shift's hours are worked", reason: r.reason, attachment: false })),
-    ...wfh.map((r) => ({ ...base(r), kind: "wfh" as const, title: "Work from home", when: formatDay(r.date), detail: r.planNote, reason: r.reason, attachment: false })),
+    ...wfh.map((r) => ({ ...base(r), kind: "wfh" as const, title: "Work from home", when: formatDay(r.date), detail: ["Counts as half-day leave (0.5 day)", r.planNote].filter(Boolean).join(" · "), reason: r.reason, attachment: false })),
     ...reg.map((r) => ({
       ...base(r),
       kind: "regularization" as const,
@@ -230,8 +230,11 @@ export async function decide(actor: Actor, kind: RequestKind, id: string, approv
     if (!(await mayDecide(actor, r))) throw NOT_YOURS(r, actor.id);
     const done = await db.update(wfhRequests).set(decidedSet(actor.id, approve, remark)).where(and(eq(wfhRequests.id, id), eq(wfhRequests.status, "pending"))).returning({ id: wfhRequests.id });
     if (!done.length) throw stale();
-    await notifyDecision({ kind, id, requesterId: r.userId, approved: approve, by: actor.name, deciderId: actor.id, remark, summary: `Work from home on ${formatDay(r.date)}`, link: "/attendance/more/wfh" });
-    return `${word}.`;
+    // An approved work-from-home day counts as a half-day leave (leave.ts).
+    const half = approve ? await bookWfhHalfDay({ userId: r.userId, date: r.date, approverId: r.approverId, decidedBy: actor.id }) : null;
+    const note = half ? ` (half-day leave from ${half.typeName}${half.unpaid ? ", unpaid" : ""})` : "";
+    await notifyDecision({ kind, id, requesterId: r.userId, approved: approve, by: actor.name, deciderId: actor.id, remark, summary: `Work from home on ${formatDay(r.date)}${note}`, link: "/attendance/more/wfh" });
+    return `${word}${note}.`;
   }
 
   if (kind === "early") {

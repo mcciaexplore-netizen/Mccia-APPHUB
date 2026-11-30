@@ -9,7 +9,7 @@ import { useAct } from "../use-act";
 
 /** The forms and lists under More: work from home and comp-off, and every kind's request list (regularization's cards are in Regularization.tsx). */
 
-export function WfhForm({ today, approver }: { today: string; approver: string }) {
+export function WfhForm({ today, approver, leave }: { today: string; approver: string; leave: { typeName: string; balance: number; unpaid: boolean } | null }) {
   const { act, pending } = useAct();
   const [date, setDate] = useState(today);
   const [reason, setReason] = useState("");
@@ -36,8 +36,12 @@ export function WfhForm({ today, approver }: { today: string; approver: string }
         <Field label="What you plan to work on (optional)">
           <textarea className="input" rows={2} maxLength={1000} value={plan} onChange={(e) => setPlan(e.target.value)} />
         </Field>
+        <p className="rounded-lg border border-[var(--att-amber)] bg-[var(--att-amber-tint)] px-3 py-2 text-sm text-[var(--att-amber-text)]" data-testid="wfh-half-day">
+          An approved work-from-home day counts as a <b>half-day leave</b> (0.5 day
+          {leave ? (leave.unpaid ? `, unpaid: ${leave.typeName}` : ` from your ${leave.typeName}: ${leave.balance} day${leave.balance === 1 ? "" : "s"} left`) : ""}). You still check in and out and work half a day.
+        </p>
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="text-xs att-muted">Goes to {approver}. Once approved, you can check in from anywhere that day.</p>
+          <p className="text-xs att-muted">Goes to {approver} for approval.</p>
           <button type="submit" className="btn btn-primary w-full sm:w-auto" disabled={pending}>
             Send request
           </button>
