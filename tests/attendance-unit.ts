@@ -113,6 +113,7 @@ export function attendanceUnit(eq: Eq): void {
   eq("att checkin: GPS within the radius is preferred over the network (gps)", ci({ ip: "203.0.113.10", position: near }).ok && (ci({ ip: "203.0.113.10", position: near }) as { method: string }).method, "gps");
   eq("att checkin: remote with WFH approved is WFH; in office with WFH approved is not", [ci({ position: far2k, wfhApproved: true }), ci({ position: near, wfhApproved: true })].map((d) => d.ok && d.isWfh), [true, false]);
   eq("att checkin: an invalid position counts as none", ci({ position: { lat: 200, lng: 0 } }).ok, false);
+  eq("att checkin: refused before 8:00 AM (1:29 AM, 7:59 AM), open from 8:00 AM", [ci({ nowMin: 89 }).ok, ci({ nowMin: 479 }).ok, ci({ nowMin: 480, position: { lat: office.lat, lng: office.lng, accuracy: 10 } }).ok, (ci({ nowMin: 89 }) as { error: string }).error], [false, false, true, C.CHECKIN_TOO_EARLY]);
   eq("att checkin: the radius comes from Settings (300 m makes 250 m in office)", (C.decideCheckIn({ alreadyCheckedIn: false, leaveToday: null, kind: "working", wfhApproved: false, ip: null, position: far, settings: { ...s, office: { ...s.office, radiusM: 300 } } }) as { place: string }).place, "in_office");
   eq("att checkin: a holiday or weekly off is extra work", [ci({ kind: "holiday", position: near }), ci({ kind: "weekly_off", ip: "203.0.113.10" })].map((d) => d.ok && d.isExtraWork), [true, true]);
   eq("att checkin: cannot check in twice", ci({ alreadyCheckedIn: true, position: near }).ok, false);

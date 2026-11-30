@@ -93,7 +93,14 @@ export function punchPlace(input: { ip: string | null; position: Position | null
 export type CheckInDecision = ({ ok: true; isWfh: boolean; isExtraWork: boolean } & PunchSpot) | { ok: false; error: string };
 
 /** Whether a check-in is allowed now, and how it is recorded. A remote check-in counts as WFH only with WFH approved for the day. */
+/** Check-in opens at 08:00 IST: a punch in the night (1:29 AM) is not a working day's check-in. */
+export const CHECKIN_OPENS_MIN = 8 * 60;
+export const CHECKIN_TOO_EARLY = "Check-in opens at 8:00 AM. Please check in after 8:00 AM.";
+export const checkInOpen = (nowMin: number) => nowMin >= CHECKIN_OPENS_MIN;
+
 export function decideCheckIn(input: {
+  /** Now, in minutes past midnight IST: before CHECKIN_OPENS_MIN the check-in is refused. */
+  nowMin?: number;
   alreadyCheckedIn: boolean;
   /** Approved leave covering today: "none" = the whole day. */
   leaveToday: "none" | "first" | "second" | null;
@@ -105,6 +112,7 @@ export function decideCheckIn(input: {
 }): CheckInDecision {
   if (input.alreadyCheckedIn) return { ok: false, error: "You have already checked in today. There is one check-in and one check-out per day." };
   if (input.leaveToday === "none") return { ok: false, error: "You are on leave today. Cancel the leave first if you are working." };
+  if (input.nowMin != null && !checkInOpen(input.nowMin)) return { ok: false, error: CHECKIN_TOO_EARLY };
   const place = punchPlace(input, "check in");
   if (!place.ok) return place;
   return { ...place, isWfh: input.wfhApproved && place.place === "remote", isExtraWork: input.kind !== "working" };

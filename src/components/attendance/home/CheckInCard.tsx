@@ -7,8 +7,8 @@ import { Modal } from "@/components/Modal";
 import { useToast } from "@/components/Toast";
 import type { TodayCard } from "@/lib/attendance/checkin";
 import { applyEarlyDepartureAction, cancelRequestAction, checkInAction, checkOutAction } from "@/lib/attendance/actions/staff";
-import { checkoutGate, formatWait, LOCATION_REQUIRED } from "@/lib/attendance/checkin-rules";
-import { formatClockDuration, formatDayCaps, formatHours, istClock12 } from "@/lib/attendance/time";
+import { checkInOpen, checkoutGate, formatWait, LOCATION_REQUIRED } from "@/lib/attendance/checkin-rules";
+import { formatClockDuration, formatDayCaps, formatHours, istClock12, istMinutes } from "@/lib/attendance/time";
 import { Badge, IconBadge, PlaceBadge } from "../ui";
 import { useAct } from "../use-act";
 import { useOnline } from "../pwa/AttPwa";
@@ -124,6 +124,14 @@ export function CheckInCard({ card, userId }: { card: TodayCard; userId: string 
     const t = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(t);
   }, [open]);
+
+  // Check-in opens at 8:00 AM: before then the button is locked, and the clock is followed so it unlocks on time.
+  const tooEarly = !checkIn && !checkInOpen(istMinutes(now));
+  useEffect(() => {
+    if (!tooEarly) return;
+    const t = setInterval(() => setNow(Date.now()), 15000);
+    return () => clearInterval(t);
+  }, [tooEarly]);
 
   // Location permission, for the hint under the button (where the browser can tell without asking).
   useEffect(() => {
@@ -310,8 +318,8 @@ export function CheckInCard({ card, userId }: { card: TodayCard; userId: string 
               )}
             </>
           ) : (
-            <button type="button" onClick={() => punch("in")} disabled={busy || onLeave} className="att-btn-in">
-              <LogIn size={18} aria-hidden /> {label("Check In")}
+            <button type="button" onClick={() => punch("in")} disabled={busy || onLeave || tooEarly} className={tooEarly ? "att-btn-out" : "att-btn-in"}>
+              {tooEarly ? <Lock size={18} aria-hidden /> : <LogIn size={18} aria-hidden />} {tooEarly ? "Check-in opens at 8:00 AM" : label("Check In")}
             </button>
           )}
           {locHint && !queued && (
