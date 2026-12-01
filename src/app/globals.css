@@ -16,6 +16,11 @@
   --c-row-open: #f4f8f8;    /* a table row that is open, and its details */
   --c-amber-tint: #fef3c7;
   --c-amber-text: #b45309;
+  --c-on-solid: #ffffff;    /* text on a solid button */
+  --c-green-solid: #047857;  /* the green Assign button */
+  --c-green-solid-hover: #065f46;
+  --c-red-solid: #dc2626;    /* the red Cancel button */
+  --c-red-solid-hover: #b91c1c;
   --c-dark: #060913;
   --c-white: #ffffff;
   --c-card: rgba(255, 255, 255, 0.7);
@@ -268,6 +273,11 @@ h1 { letter-spacing: -0.03em; font-weight: 800; }
     background: var(--bg-neutral); color: var(--text-secondary); font-size: 0.64rem; font-weight: 700; line-height: 1.5; letter-spacing: 0.05em; text-transform: uppercase;
   }
   .ride-otp-expired { background: var(--c-amber-tint); color: var(--c-amber-text); }
+  /* The Status of an expired ride in Upcoming Rides: a neutral pill the size of the other status badges. */
+  .ride-state-badge {
+    display: inline-block; padding: 0.125rem 0.625rem; border: 1px solid var(--c-border); border-radius: var(--radius-pill); background: var(--bg-neutral);
+    color: var(--text-secondary); font-size: 0.75rem; font-weight: 600; white-space: nowrap;
+  }
   .ride-name:hover { color: var(--c-primary); }
   .ride-name:focus-visible { outline: 2px solid var(--c-primary); outline-offset: 3px; border-radius: 4px; }
   .ride-chevron { color: var(--text-muted); transition: transform 0.15s var(--ease); }
@@ -288,6 +298,18 @@ h1 { letter-spacing: -0.03em; font-weight: 800; }
   .ride-force:hover, .ride-force[aria-pressed="true"] { background: var(--c-red-tint); }
   .ride-force:focus-visible { outline: 2px solid var(--c-primary); outline-offset: 2px; }
   .ride-save { display: inline-grid; place-items: center; width: 1rem; height: 1rem; flex: none; }
+  /* The Pending Requests buttons: a green Assign (assigns the driver and vehicle chosen in the row) and a red Cancel. */
+  .ride-btn {
+    display: inline-flex; align-items: center; justify-content: center; min-height: 2rem; padding: 0.3rem 0.85rem; border: 1px solid transparent; border-radius: var(--radius-md);
+    color: var(--c-on-solid); font-size: 0.78rem; font-weight: 600; cursor: pointer; transition: background-color 0.15s var(--ease);
+  }
+  .ride-btn:focus-visible { outline: 2px solid var(--c-primary); outline-offset: 2px; }
+  .ride-btn:disabled { cursor: not-allowed; opacity: 0.45; }
+  .ride-btn-assign { background: var(--c-green-solid); }
+  .ride-btn-assign:hover:not(:disabled) { background: var(--c-green-solid-hover); }
+  .ride-btn-cancel { background: var(--c-red-solid); }
+  .ride-btn-cancel:hover:not(:disabled) { background: var(--c-red-solid-hover); }
+  @media (pointer: coarse) { .ride-btn { min-height: 44px; } }
   /* The two buttons of a ride: the green tick (confirm) and the red X (reject). Icons only (they draw in currentColor), with a tooltip. */
   .ride-act {
     display: inline-grid; place-items: center; width: 2rem; height: 2rem; padding: 0; border: 1px solid var(--c-border); border-radius: var(--radius-md);
@@ -313,7 +335,9 @@ h1 { letter-spacing: -0.03em; font-weight: 800; }
      with the system's own greys, outlines and borders. */
   @media (forced-colors: active) {
     .ride-expired td, .ride-expired .ride-name, .ride-expired .ride-select { color: GrayText; }
-    .ride-expired-badge { border-color: GrayText; color: GrayText; }
+    .ride-expired-badge, .ride-state-badge { border-color: GrayText; color: GrayText; }
+    .ride-btn { border-color: ButtonText; }
+    .ride-btn:disabled { color: GrayText; border-color: GrayText; opacity: 1; }
     .ride-row:hover td { outline: 2px solid Highlight; outline-offset: -2px; }
     .ride-group[data-open="true"] .ride-row td.ride-sticky { border-left: 4px solid Highlight; }
     .ride-group[data-open="true"] .ride-detail-row td { border-bottom: 1px solid CanvasText; }

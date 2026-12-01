@@ -65,3 +65,11 @@ export function routeText(r: RouteLike): { short: string; full: string } {
   const short = n === 0 ? `${shortPlace(r.pickup)} → ${shortPlace(r.dropoff)}` : `${shortPlace(r.pickup)} → … (${n} ${n === 1 ? "stop" : "stops"})`;
   return { short, full };
 }
+
+/** How long a request has been waiting for a driver, from when it was booked: "25 min", "3 h 5 min", "3 days". */
+export function waitingText(createdAt: string | Date, nowMs: number): string {
+  const m = Math.max(0, Math.round((nowMs - new Date(createdAt).getTime()) / 60_000));
+  if (m < 60) return `${m} min`;
+  if (m < 2880) return `${Math.floor(m / 60)} h ${m % 60} min`;
+  return `${Math.floor(m / 1440)} days`;
+}
