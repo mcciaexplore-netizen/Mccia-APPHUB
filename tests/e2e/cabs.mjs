@@ -344,7 +344,7 @@ try {
   await A.page.locator(`article[data-ride="${rMulti.id}"]`).getByRole("button", { name: "Assign" }).click();
   const optText = (id) => A.page.$eval(`[role=dialog] select[name=vehicleId] option[value="${id}"]`, (o) => ({ disabled: o.disabled, text: o.textContent }));
   const [o1, o2] = [await optText(v1.id), await optText(v2.id)];
-  check("assign dialog: a car with too few seats is marked \"Too small\" and can't be chosen; a big enough one can", o2.disabled && /Too small/.test(o2.text) && !o1.disabled && /7 seats/.test(o1.text), JSON.stringify([o1, o2]));
+  check("assign dialog: a car with too few seats is marked \"Too small\" and can't be chosen; a big enough one can", o2.disabled && /too small/.test(o2.text) && !o1.disabled && /7 seats/.test(o1.text), JSON.stringify([o1, o2]));
   await A.page.locator("[role=dialog]").getByRole("button", { name: "Close", exact: true }).last().click();
   const small = await api(A.page, `/api/cabs/rides/${rMulti.id}/assign`, "POST", { driverId: dr2.id, vehicleId: v2.id });
   check("a car with fewer seats than passengers is refused (409)", small.status === 409 && /4 seats and this ride is for 6/.test(small.body?.error), JSON.stringify(small));
@@ -463,6 +463,25 @@ try {
   await rowD1.getByRole("button", { name: "Confirm ride" }).click();
   check("with both chosen the green tick assigns the ride", !!(await poll(async () => { const x = await ride(rD1.id); return x.status === "assigned" && x.driver_id === dr1.id && x.vehicle_id === v1.id; })));
   for (const id of [rD1.id, rD2.id]) await api(A.page, `/api/cabs/rides/${id}/cancel?as=admin`, "POST", { reason: "ZZC drop-down check done" });
+
+  // A multi-day trip keeps its driver and vehicle busy for all its days; Force assign goes past that, after a warning, and the log says so
+  const rTrip = (await api(S.page, "/api/cabs/rides", "POST", { pickup: "ZZC Trip Office", dropoff: "ZZC Trip Resort", tripType: "multiday", scheduledFor: istSlot(40, 8), endsOn: istSlot(43, 8).slice(0, 10) })).body;
+  const rInside = (await api(S.page, "/api/cabs/rides", "POST", { pickup: "ZZC Inside Office", dropoff: "ZZC Inside Station", scheduledFor: istSlot(42, 11) })).body;
+  const rAfter = (await api(S.page, "/api/cabs/rides", "POST", { pickup: "ZZC After Office", dropoff: "ZZC After Station", scheduledFor: istSlot(45, 9) })).body;
+  check("(set-up) a 4-day trip assigned to the second driver and car, a ride inside it, a ride after it", !!rTrip?.id && !!rInside?.id && !!rAfter?.id && (await api(A.page, `/api/cabs/rides/${rTrip.id}/assign`, "POST", { driverId: dr2.id, vehicleId: v2.id })).status === 200);
+  const insideBusy = await api(A.page, `/api/cabs/rides/${rInside.id}/conflicts`, "GET");
+  check("the ride inside the trip: the trip's driver and vehicle are busy, and the answer says which ride, and its days",
+    insideBusy.body.drivers.includes(dr2.id) && insideBusy.body.vehicles.includes(v2.id) && insideBusy.body.busy.vehicles[v2.id][0].who === "ZZC Staffer" && insideBusy.body.busy.vehicles[v2.id][0].end > insideBusy.body.busy.vehicles[v2.id][0].start, JSON.stringify(insideBusy.body));
+  const noGo = await api(A.page, `/api/cabs/rides/${rInside.id}/assign`, "POST", { driverId: dr2.id, vehicleId: v2.id });
+  check("assigning the trip's driver and vehicle to a ride inside it is refused (409)", noGo.status === 409 && /already (assigned|has a ride)/.test(noGo.body.error) && (await ride(rInside.id)).status === "pending", JSON.stringify(noGo));
+  check("the day after the trip ends the same driver and vehicle are free", (await api(A.page, `/api/cabs/rides/${rAfter.id}/conflicts`, "GET")).body.vehicles.length === 0);
+  const yes = await api(A.page, `/api/cabs/rides/${rInside.id}/assign`, "POST", { driverId: dr2.id, vehicleId: v2.id, force: true });
+  check("Force assign goes through (an admin's decision)", yes.status === 200 && (await ride(rInside.id)).vehicle_id === v2.id);
+  check("…and the audit log says it was forced and which ride it overrode", !!(await poll(async () => { const a = (await sql`select details from cab_audit_log where ride_id = ${rInside.id} and action = 'ride_assigned'`)[0]; return a?.details?.forced === true && (a.details.overridden ?? []).some((o) => o.what === "vehicle"); })));
+  check("a staffer cannot force anything (403)", (await api(S.page, `/api/cabs/rides/${rAfter.id}/assign`, "POST", { driverId: dr2.id, vehicleId: v2.id, force: true })).status === 403);
+  await go(A.page, `/cabs/admin/trips?from=${istSlot(42, 11).slice(0, 10)}&to=${istSlot(42, 11).slice(0, 10)}`);
+  check("All Trips: the assigned ride inside the trip shows in the table with the driver drop-down", (await A.page.locator(`tr.ride-row[data-ride="${rInside.id}"] [data-driver-select]`).count()) === 1);
+  for (const id of [rTrip.id, rInside.id, rAfter.id]) await api(A.page, `/api/cabs/rides/${id}/cancel?as=admin`, "POST", { reason: "ZZC overlap check done" });
 
   section("driving: navigation and live location");
   await go(D.page, "/cabs/driver");
@@ -1017,9 +1036,10 @@ try {
   await A.page.locator(`article[data-ride="${rC.id}"]`).getByRole("button", { name: "Assign" }).click();
   await A.page.locator("[role=dialog] [data-busy-note]").waitFor({ timeout: 10000 }).catch(() => {});
   const optDisabled = (sel) => A.page.$eval(sel, (o) => o.disabled && o.textContent.trim()).catch(() => "");
-  check("the assign dialog marks and disables the busy driver (\"Busy at this time\") and vehicle (\"In use at this time\")",
-    (await optDisabled(`[role=dialog] select[name=driverId] option[value="${dr2.id}"]`)).endsWith("Busy at this time")
-    && (await optDisabled(`[role=dialog] select[name=vehicleId] option[value="${v2.id}"]`)).includes("In use at this time")
+  check("the assign dialog marks and disables the busy driver and vehicle, with when (\"(Busy 3 Dec, 10:00 AM)\"), and offers Force assign",
+    /\(Busy .+\)$/.test(await optDisabled(`[role=dialog] select[name=driverId] option[value="${dr2.id}"]`))
+    && /\(Busy .+\)/.test(await optDisabled(`[role=dialog] select[name=vehicleId] option[value="${v2.id}"]`))
+    && (await A.page.locator("[role=dialog] [data-force-assign]").count()) === 1
     && !(await optDisabled(`[role=dialog] select[name=driverId] option[value="${dr1.id}"]`)));
   await A.page.locator("[role=dialog]").getByRole("button", { name: "Close" }).first().click();
   const rLater = (await api(S.page, "/api/cabs/rides", "POST", { pickup: "ZZC Later Office", dropoff: "ZZC Later Station", scheduledFor: istSlot(3, 13) })).body;

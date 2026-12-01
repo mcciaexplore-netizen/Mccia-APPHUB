@@ -2,6 +2,7 @@ import "server-only";
 import { sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
 import { writeCabAudit } from "./audit";
+import type { BusySpan, RideBusy } from "./busy";
 import type { RideStatus } from "./cabs.manifest";
 import { CabsError } from "./errors";
 import type { CabUser } from "./host-adapter";
@@ -139,23 +140,65 @@ async function whyNot(id: string, wanted: string, mine?: { driverId: string | nu
 export const BUSY_WINDOW = sql`interval '2 hours'`;
 
 /**
- * Whether a driver or vehicle (`col`) already has an assigned or running ride within 2 hours of the ride `ride` (a CTE with its id, start and
- * end). A ride spans its scheduled time, through to its end date for a multi-day trip, so a driver away on a 3-day trip is busy throughout.
+ * Where a ride ends, for working out who is busy: a multi-day trip runs through its last day (one with no last day recorded is taken as a day long),
+ * any other ride is the moment it starts (the 2 hours either side stand for the time it takes). `a` is the table's alias.
+ */
+const SPAN_END = (a: string) => sql`case when ${sql.raw(a)}.trip_type = 'multiday' then coalesce(${sql.raw(a)}.ends_at, ${sql.raw(a)}.scheduled_for + interval '1 day')
+  else coalesce(${sql.raw(a)}.ends_at, ${sql.raw(a)}.scheduled_for) end`;
+/** Another ride x overlaps the ride `ride` (a CTE with its id, start and end): it starts before this one ends and ends after this one starts, 2 hours either side. */
+const OVERLAPS = sql`x.scheduled_for <= ride.ends + ${BUSY_WINDOW} and ${SPAN_END("x")} >= ride.starts - ${BUSY_WINDOW}`;
+
+/**
+ * Whether a driver or vehicle (`col`) already has an assigned or running ride that overlaps the ride `ride`. A ride spans its scheduled time, through
+ * to its last day for a multi-day trip, so a driver or car away on a 3-day trip is busy throughout.
  */
 const busyFor = (col: "driver_id" | "vehicle_id", who: SQL) => sql`exists (
-  select 1 from cab_rides x, ride where x.${sql.raw(col)} = ${who} and x.status in ('assigned', 'in_progress') and x.id <> ride.id
-    and x.scheduled_for <= ride.ends + ${BUSY_WINDOW} and coalesce(x.ends_at, x.scheduled_for) >= ride.starts - ${BUSY_WINDOW})`;
-const RIDE_SPAN = (id: string) => sql`ride as (select id, scheduled_for as starts, coalesce(ends_at, scheduled_for) as ends from cab_rides where id = ${id})`;
+  select 1 from cab_rides x, ride where x.${sql.raw(col)} = ${who} and x.status in ('assigned', 'in_progress') and x.id <> ride.id and ${OVERLAPS})`;
+/** The check an assignment must pass: not busy; or, when an admin forces it, nothing. */
+const freeOf = (force: boolean | undefined, col: "driver_id" | "vehicle_id", id: string) => (force ? sql`true` : sql`not ${busyFor(col, sql`${id}::uuid`)}`);
+const RIDE_SPAN = (id: string) => sql`ride as (select id, scheduled_for as starts, ${SPAN_END("cab_rides")} as ends from cab_rides where id = ${id})`;
 
-/** The drivers and vehicles busy at this ride's time (for the assign dialog, which does not offer them). */
-export async function rideConflicts(id: string): Promise<{ drivers: string[]; vehicles: string[] }> {
-  const [x] = rows<{ drivers: string[] | null; vehicles: string[] | null }>(await db.execute(sql`
-    with ${RIDE_SPAN(id)}
-    select (select array_agg(distinct x.driver_id) from cab_rides x, ride where x.driver_id is not null and x.status in ('assigned', 'in_progress') and x.id <> ride.id
-        and x.scheduled_for <= ride.ends + ${BUSY_WINDOW} and coalesce(x.ends_at, x.scheduled_for) >= ride.starts - ${BUSY_WINDOW}) as drivers,
-      (select array_agg(distinct x.vehicle_id) from cab_rides x, ride where x.vehicle_id is not null and x.status in ('assigned', 'in_progress') and x.id <> ride.id
-        and x.scheduled_for <= ride.ends + ${BUSY_WINDOW} and coalesce(x.ends_at, x.scheduled_for) >= ride.starts - ${BUSY_WINDOW}) as vehicles`));
-  return { drivers: x?.drivers ?? [], vehicles: x?.vehicles ?? [] };
+/**
+ * For each of these rides, which drivers and vehicles are busy (they have another assigned or running ride that overlaps it) and with which ride:
+ * who booked it and when it starts and ends. The tables show it as "Busy 28 Nov–1 Dec" and don't offer them; the server refuses them anyway.
+ */
+export async function rideBusy(rideIds: string[]): Promise<Record<string, RideBusy>> {
+  const out: Record<string, RideBusy> = {};
+  if (rideIds.length === 0) return out;
+  const list = sql.join(rideIds.map((i) => sql`${i}::uuid`), sql`, `);
+  const found = rows<{ ride_id: string; id: string; who: string; status: string; driver_id: string | null; vehicle_id: string | null; starts: string | Date; ends: string | Date }>(await db.execute(sql`
+    select r.id as ride_id, x.id, x.requested_by_name as who, x.status::text as status, x.driver_id, x.vehicle_id, x.scheduled_for as starts, ${SPAN_END("x")} as ends
+    from cab_rides r join cab_rides x on x.id <> r.id and x.status in ('assigned', 'in_progress') and (x.driver_id is not null or x.vehicle_id is not null)
+      and x.scheduled_for <= ${SPAN_END("r")} + ${BUSY_WINDOW} and ${SPAN_END("x")} >= r.scheduled_for - ${BUSY_WINDOW}
+    where r.id in (${list}) order by x.scheduled_for, x.created_at`));
+  for (const f of found) {
+    const b = (out[f.ride_id] ??= { drivers: {}, vehicles: {} });
+    const span: BusySpan = { rideId: f.id, who: f.who, start: new Date(f.starts).toISOString(), end: new Date(f.ends).toISOString(), status: f.status };
+    if (f.driver_id) (b.drivers[f.driver_id] ??= []).push(span);
+    if (f.vehicle_id) (b.vehicles[f.vehicle_id] ??= []).push(span);
+  }
+  return out;
+}
+
+/** For the audit entry of an assignment: when an admin forced it and it did override another ride, that is said (and which). */
+async function forcedDetails(id: string, input: { driverId: string; vehicleId: string; force?: boolean }): Promise<Record<string, unknown>> {
+  if (!input.force) return {};
+  const over = await overridden(id, input);
+  return over.length ? { forced: true, overridden: over } : {};
+}
+
+/** The drivers and vehicles busy at this ride's time, with the rides they are on (for the assign dialog, which does not offer them). */
+export async function rideConflicts(id: string): Promise<{ drivers: string[]; vehicles: string[]; busy: RideBusy }> {
+  const busy = (await rideBusy([id]))[id] ?? { drivers: {}, vehicles: {} };
+  return { drivers: Object.keys(busy.drivers), vehicles: Object.keys(busy.vehicles), busy };
+}
+
+/** What an admin who forced an assignment overrode, for the log: the other rides the chosen driver and vehicle were on. */
+async function overridden(id: string, pick: { driverId: string; vehicleId: string }): Promise<Record<string, unknown>[]> {
+  const b = (await rideBusy([id]))[id];
+  if (!b) return [];
+  const one = (what: string) => (s: BusySpan) => ({ what, rider: s.who, from: s.start, to: s.end, ride: s.rideId });
+  return [...(b.drivers[pick.driverId] ?? []).map(one("driver")), ...(b.vehicles[pick.vehicleId] ?? []).map(one("vehicle"))];
 }
 
 /**
@@ -164,12 +207,12 @@ export async function rideConflicts(id: string): Promise<{ drivers: string[]; ve
  * too, and makes the ride's OTP (expiring 2 hours after the scheduled time, never sooner than 2 hours from now). Two admins
  * assigning the same ride at once: one succeeds, the other is told it was already assigned.
  */
-export async function assignRide(id: string, input: { driverId: string; vehicleId: string }, actor: Actor): Promise<void> {
+export async function assignRide(id: string, input: { driverId: string; vehicleId: string; force?: boolean }, actor: Actor): Promise<void> {
   const [row] = rows<Record<string, unknown>>(await db.execute(sql`
     with ${RIDE_SPAN(id)},
-    d as (select id, name, email from cab_drivers where id = ${input.driverId} and is_available and not ${busyFor("driver_id", sql`${input.driverId}::uuid`)}),
+    d as (select id, name, email from cab_drivers where id = ${input.driverId} and is_available and ${freeOf(input.force, "driver_id", input.driverId)}),
     v as (select id, number_plate, model from cab_vehicles where id = ${input.vehicleId} and is_active and capacity >= (select passengers from cab_rides where id = ${id})
-      and not ${busyFor("vehicle_id", sql`${input.vehicleId}::uuid`)}),
+      and ${freeOf(input.force, "vehicle_id", input.vehicleId)}),
     r as (
       update cab_rides set status = 'assigned', driver_id = (select id from d), vehicle_id = (select id from v),
         driver_name = (select name from d), vehicle_plate = (select number_plate from v), assigned_at = now(), updated_at = now()
@@ -193,14 +236,14 @@ export async function assignRide(id: string, input: { driverId: string; vehicleI
     if (state.status !== "pending") return whyNot(id, "assign");
     if (!state.driver) throw new CabsError("That driver no longer exists. Reload and try again.", 404);
     if (!state.available) throw new CabsError("Driver not available. Choose another driver.", 409);
-    if (state.driver_busy) throw new CabsError("Driver already has a ride at this time", 409);
+    if (state.driver_busy && !input.force) throw new CabsError("Driver already has a ride at this time", 409);
     if (!state.vehicle) throw new CabsError("That vehicle no longer exists. Reload and try again.", 404);
     if (!state.active) throw new CabsError("Vehicle inactive. Choose an active vehicle.", 409);
-    if (state.vehicle_busy) throw new CabsError("Vehicle already assigned at this time", 409);
+    if (state.vehicle_busy && !input.force) throw new CabsError("Vehicle already assigned at this time", 409);
     throw new CabsError(`That vehicle has ${state.seats} seats and this ride is for ${state.passengers} people. Choose a bigger one.`, 409);
   }
   const ride = { id, pickup: String(row.pickup), dropoff: String(row.dropoff), scheduledFor: new Date(row.scheduled_for as string) };
-  await writeCabAudit(actor, "ride_assigned", { rideId: id, subject: subject(ride), details: { driver: row.driver_name, vehicle: row.number_plate } });
+  await writeCabAudit(actor, "ride_assigned", { rideId: id, subject: subject(ride), details: { driver: row.driver_name, vehicle: row.number_plate, ...(await forcedDetails(id, input)) } });
   await rideAssigned(ride, { userId: String(row.requested_by_id), email: String(row.requested_by_email), name: String(row.requested_by_name) },
     { ...(await driverPerson((row.driver_email as string | null) ?? null)), name: String(row.driver_name) }, { plate: String(row.number_plate), model: String(row.model) },
     Number(row.passengers ?? 1));
@@ -212,14 +255,14 @@ export async function assignRide(id: string, input: { driverId: string; vehicleI
  * vehicle active with a seat for every passenger. Keeping the same driver skips the availability check (they already have the ride). The
  * rider's OTP stays the same. Told: the rider (new driver or car), the old driver (taken off) and the new driver (a new ride).
  */
-export async function reassignRide(id: string, input: { driverId: string; vehicleId: string }, actor: Actor): Promise<void> {
+export async function reassignRide(id: string, input: { driverId: string; vehicleId: string; force?: boolean }, actor: Actor): Promise<void> {
   const [row] = rows<Record<string, unknown>>(await db.execute(sql`
     with ${RIDE_SPAN(id)},
     old as (select driver_id, driver_name, vehicle_id, vehicle_plate from cab_rides where id = ${id}),
     d as (select id, name, email from cab_drivers where id = ${input.driverId}
-      and (is_available or id = (select driver_id from old)) and not ${busyFor("driver_id", sql`${input.driverId}::uuid`)}),
+      and (is_available or id = (select driver_id from old)) and ${freeOf(input.force, "driver_id", input.driverId)}),
     v as (select id, number_plate, model from cab_vehicles where id = ${input.vehicleId} and is_active and capacity >= (select passengers from cab_rides where id = ${id})
-      and not ${busyFor("vehicle_id", sql`${input.vehicleId}::uuid`)}),
+      and ${freeOf(input.force, "vehicle_id", input.vehicleId)}),
     r as (
       update cab_rides set driver_id = (select id from d), vehicle_id = (select id from v),
         driver_name = (select name from d), vehicle_plate = (select number_plate from v), updated_at = now()
@@ -248,17 +291,17 @@ export async function reassignRide(id: string, input: { driverId: string; vehicl
     if (state.same) throw new CabsError("That is the driver and vehicle the ride already has. Choose another driver or vehicle.", 409);
     if (!state.driver) throw new CabsError("That driver no longer exists. Reload and try again.", 404);
     if (!state.available && !state.current) throw new CabsError("Driver not available. Choose another driver.", 409);
-    if (state.driver_busy) throw new CabsError("Driver already has a ride at this time", 409);
+    if (state.driver_busy && !input.force) throw new CabsError("Driver already has a ride at this time", 409);
     if (!state.vehicle) throw new CabsError("That vehicle no longer exists. Reload and try again.", 404);
     if (!state.active) throw new CabsError("Vehicle inactive. Choose an active vehicle.", 409);
-    if (state.vehicle_busy) throw new CabsError("Vehicle already assigned at this time", 409);
+    if (state.vehicle_busy && !input.force) throw new CabsError("Vehicle already assigned at this time", 409);
     throw new CabsError(`That vehicle has ${state.seats} seats and this ride is for ${state.passengers} people. Choose a bigger one.`, 409);
   }
   const ride = { id, pickup: String(row.pickup), dropoff: String(row.dropoff), scheduledFor: new Date(row.scheduled_for as string) };
   const driverChanged = String(row.old_driver_id) !== input.driverId;
   await writeCabAudit(actor, "ride_reassigned", {
     rideId: id, subject: subject(ride),
-    details: { driver: { from: row.old_driver_name, to: row.driver_name }, vehicle: { from: row.old_plate, to: row.number_plate } },
+    details: { driver: { from: row.old_driver_name, to: row.driver_name }, vehicle: { from: row.old_plate, to: row.number_plate }, ...(await forcedDetails(id, input)) },
   });
   const newDriver = { ...(await driverPerson((row.driver_email as string | null) ?? null)), name: String(row.driver_name) };
   const oldDriver = driverChanged ? await driverPerson((row.old_driver_email as string | null) ?? null) : null;

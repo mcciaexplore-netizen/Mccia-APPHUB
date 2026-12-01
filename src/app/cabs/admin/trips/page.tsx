@@ -2,7 +2,7 @@ import Link from "next/link";
 import { AdminRidesView } from "@/components/cabs/AdminRidesView";
 import { rideView } from "@/components/cabs/RideCard";
 import { SortToggle } from "@/components/cabs/RideListControls";
-import { availableDrivers, listRides } from "@/lib/cabs/bookings";
+import { availableDrivers, listRides, rideBusy } from "@/lib/cabs/bookings";
 import { RIDE_STATUSES, RIDE_STATUS_LABEL, type RideStatus } from "@/lib/cabs/cabs.manifest";
 import { listDrivers } from "@/lib/cabs/drivers";
 import { requireAdminPage } from "@/lib/cabs/guard";
@@ -33,6 +33,7 @@ export default async function AdminRidesPage({ searchParams }: { searchParams: P
     availableDrivers(), listDrivers(), activeVehicles(), listBranchNames(),
   ]);
   const rides = orderRides(found, now, sort);
+  const busy = await rideBusy(rides.filter((r) => (r.status === "pending" || r.status === "assigned") && !isExpired(r, now)).map((r) => r.id));
   const expired = rides.filter((r) => isExpired(r, now)).length;
   const filtered = Object.values(f).some(Boolean);
   return (
@@ -63,7 +64,7 @@ export default async function AdminRidesPage({ searchParams }: { searchParams: P
         <div className="ml-auto"><SortToggle path={PATH} values={{ status: f.status, from: f.from, to: f.to, driver: f.driver, branch: f.branch, user: userId }} sort={sort} /></div>
       </form>
       {f.from && f.to && f.from > f.to && <p className="text-sm font-semibold text-brand-red" role="alert" data-range-problem>The From day is after the To day, so no trip can match.</p>}
-      <AdminRidesView variant="trips" now={now} rides={rides.map((r) => ({ ...rideView(r), expired: isExpired(r, now) }))} drivers={drivers} vehicles={vehicles} empty={filtered ? "No trips match." : "No trips yet."} />
+      <AdminRidesView variant="trips" now={now} busy={busy} rides={rides.map((r) => ({ ...rideView(r), expired: isExpired(r, now) }))} drivers={drivers} vehicles={vehicles} empty={filtered ? "No trips match." : "No trips yet."} />
     </div>
   );
 }

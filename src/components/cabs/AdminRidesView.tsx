@@ -6,6 +6,7 @@ import { useToast } from "@/components/Toast";
 import { cabsApi } from "./api";
 import type { DriverOption, VehicleOption } from "./AssignDialog";
 import { CancelRideDialog } from "./CancelRideDialog";
+import type { RideBusy } from "@/lib/cabs/busy";
 import type { RideView } from "./RideCard";
 import { RideRowGroup, type QueueRide } from "./RideRowGroup";
 
@@ -18,8 +19,10 @@ export type { OtpState, QueueRide } from "./RideRowGroup";
  * the green tick (confirm) and the red X (reject), are in RideRowGroup; the X asks for the reason here, in one dialog for the table. Only the driver
  * starts a ride (by entering the rider's OTP) and completes it, in the driver app. All Trips' filters are a plain form (the page reads them).
  */
-export function AdminRidesView({ rides, drivers, vehicles, empty, variant = "trips", now }: {
+export function AdminRidesView({ rides, drivers, vehicles, empty, variant = "trips", now, busy = {} }: {
   rides: QueueRide[]; drivers: DriverOption[]; vehicles: VehicleOption[]; empty: string; variant?: "upcoming" | "trips"; now: number;
+  /** For each ride that can still be changed: the drivers and vehicles with another ride that overlaps it (lib/cabs/bookings.ts, rideBusy). */
+  busy?: Record<string, RideBusy>;
 }) {
   const router = useRouter();
   const toast = useToast();
@@ -36,7 +39,7 @@ export function AdminRidesView({ rides, drivers, vehicles, empty, variant = "tri
         </tr></thead>
         {rides.map((r) => (
           <RideRowGroup key={r.id} ride={r} open={openId === r.id} onToggle={() => setOpenId(openId === r.id ? null : r.id)} onReject={setCancelling}
-            trips={trips} cols={cols} now={now} drivers={drivers} vehicles={vehicles} />
+            trips={trips} cols={cols} now={now} drivers={drivers} vehicles={vehicles} busy={busy[r.id]} />
         ))}
         {rides.length === 0 && <tbody><tr><td colSpan={cols} className="text-muted" data-queue-empty>{empty}</td></tr></tbody>}
       </table></div>

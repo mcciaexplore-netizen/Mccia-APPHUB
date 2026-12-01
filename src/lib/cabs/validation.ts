@@ -111,7 +111,8 @@ export const locationInput = z.preprocess(camel, z.object({
   rideId: z.union([idSchema, z.null(), z.literal("")]).optional().transform((v) => v || null),
 }));
 
-export const assignInput = z.object({ driverId: idSchema, vehicleId: idSchema });
+/** `force`: an admin assigns a driver or vehicle that is busy at that time anyway (the warning is on screen; the log says so). */
+export const assignInput = z.object({ driverId: idSchema, vehicleId: idSchema, force: z.boolean().optional() });
 
 /** A reason: required when an admin cancels (checked in bookings.ts), optional when the person cancels their own ride. */
 export const cancelInput = z.object({ reason: optionalText(300) });

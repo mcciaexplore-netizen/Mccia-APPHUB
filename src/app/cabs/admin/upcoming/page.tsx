@@ -1,7 +1,7 @@
 import { AdminRidesView } from "@/components/cabs/AdminRidesView";
 import { rideView } from "@/components/cabs/RideCard";
 import { RideDateFilter } from "@/components/cabs/RideListControls";
-import { availableDrivers, upcomingRides } from "@/lib/cabs/bookings";
+import { availableDrivers, rideBusy, upcomingRides } from "@/lib/cabs/bookings";
 import { requireAdminPage } from "@/lib/cabs/guard";
 import { dayParam, firstParam, isExpired, orderRides, parseSort } from "@/lib/cabs/ride-order";
 import { serverNow } from "@/lib/cabs/validation";
@@ -24,6 +24,7 @@ export default async function UpcomingPage({ searchParams }: { searchParams: Pro
   const now = serverNow();
   const [found, drivers, vehicles] = await Promise.all([upcomingRides({ from, to }), availableDrivers(), activeVehicles()]);
   const rides = orderRides(found, now, sort);
+  const busy = await rideBusy(rides.filter((r) => !isExpired(r, now)).map((r) => r.id));
   const expired = rides.filter((r) => isExpired(r, now)).length;
   const filtered = !!(from || to);
   return (
@@ -38,7 +39,7 @@ export default async function UpcomingPage({ searchParams }: { searchParams: Pro
       </div>
       <RideDateFilter path="/cabs/admin/upcoming" from={from} to={to} sort={sort} />
       {from && to && from > to && <p className="text-sm font-semibold text-brand-red" role="alert" data-range-problem>The From day is after the To day, so no ride can match.</p>}
-      <AdminRidesView variant="upcoming" now={now} drivers={drivers} vehicles={vehicles} empty={filtered ? "No assigned ride in these days." : "No ride is assigned and waiting to start."}
+      <AdminRidesView variant="upcoming" now={now} busy={busy} drivers={drivers} vehicles={vehicles} empty={filtered ? "No assigned ride in these days." : "No ride is assigned and waiting to start."}
         rides={rides.map((r) => ({ ...rideView(r), otpState: r.otpState, otpExpiresAt: r.otpExpiresAt?.toISOString() ?? null, expired: isExpired(r, now) }))} />
     </div>
   );
