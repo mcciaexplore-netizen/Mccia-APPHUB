@@ -1,50 +1,52 @@
-# Google Calendar and Google Meet for Recruitment interviews
+# Google Calendar and Google Meet for Recruitment interviews (service account)
 
-When this is set up, scheduling an interview in **Recruitment → Interviews**:
+The App Hub signs in to Google Calendar as a **service account**: a robot Google account with its own key. Unlike a person's sign-in, it
+does not expire, so nothing has to be renewed.
 
-- creates an event on the MCCIA Google calendar, with the interviewer, the candidate and the person scheduling as guests;
-- for a **Google Meet** interview, adds a Meet link to the event automatically;
-- lets Google email everyone its invitation, and when an interview is cancelled, deletes the event (Google tells the guests).
+When this is set up, scheduling an interview in **Recruitment → Interviews** creates an event on the MCCIA interview calendar, and
+cancelling the interview deletes it. What else happens depends on one choice, made in step 6:
 
-Without it, Recruitment still works: HR pastes a meeting link ("Other link") or gives a location ("In person"), and every interview email
-carries a calendar file (`interview.ics`) that adds the interview to Google Calendar, Outlook or Apple Calendar.
+| | Calendar only (steps 1 to 5) | With a Workspace user to act as (step 6) |
+|---|---|---|
+| Event on the MCCIA calendar | yes | yes |
+| Interviewer, candidate and HR as guests, Google's invitation emails | no | yes |
+| "Google Meet (auto-generated)" meeting type | no | yes |
+| Our own interview emails (Join / Add to Calendar buttons, `interview.ics`) | yes | yes |
 
-The setup takes about 15 minutes and is done once. Use the Google account whose calendar should hold the interviews (for example the HR or
-AI Studio account). The Meet links and invitations come from that account.
+Google does not let a service account invite guests or create Meet links on its own. That needs step 6, which only a **Google
+Workspace** admin can do (it is not possible with a personal Gmail account). Without step 6, HR uses "Other link" (Zoom, Teams, or a Meet
+link made at meet.google.com/new) or "In person". Everyone still gets our emails with the calendar file, which adds the interview to
+Google Calendar, Outlook or Apple Calendar.
+
+Without any of this, Recruitment works as before: HR pastes a meeting link or gives a location, and the emails carry the calendar file.
 
 ---
 
 ## 1. Create a Google Cloud project
 
-1. Sign in to <https://console.cloud.google.com> with that Google account.
+1. Sign in to <https://console.cloud.google.com> (ideally with an MCCIA Google Workspace account).
 2. Top bar → project picker → **New project**. Name it `MCCIA AppHub`, then **Create**, and make sure it is the selected project.
 
 ## 2. Turn on the Google Calendar API
 
-1. Menu → **APIs & Services → Library**.
-2. Search **Google Calendar API**, open it, press **Enable**.
+**APIs & Services → Library** → search **Google Calendar API** → open it → **Enable**.
 
-## 3. Create the OAuth credentials
+## 3. Create the service account and its key
 
-1. **APIs & Services → OAuth consent screen** (on newer consoles: **Google Auth Platform → Branding / Audience**).
-   - User type: **Internal** if the account is part of MCCIA's Google Workspace. Otherwise **External**.
-   - App name `MCCIA AppHub`, support email and developer email: that account.
-   - Scopes: add `https://www.googleapis.com/auth/calendar.events`.
-   - If you chose **External**: under **Audience**, press **Publish app** (to *In production*). An app left in *Testing* gets a refresh
-     token that stops working after 7 days, and scheduling would then fail with "sign-in has expired".
-2. **APIs & Services → Credentials → Create credentials → OAuth client ID**.
-   - Application type: **Web application**, name `MCCIA AppHub Recruitment`.
-   - Authorised redirect URIs: add `https://developers.google.com/oauthplayground`
-   - **Create**, then copy the **Client ID** and **Client secret**.
+1. **IAM & Admin → Service Accounts → Create service account**.
+   - Name `apphub-recruitment`. **Create and continue**, skip the optional roles, **Done**.
+2. Open the new service account. Copy its **email** (it ends in `@…iam.gserviceaccount.com`).
+3. **Keys → Add key → Create new key → JSON → Create.** A `.json` file downloads. Keep it safe: it is the password of this account.
+   (If **Create new key** is greyed out, your organisation blocks service-account keys: a Google Cloud admin must allow it, policy
+   `iam.disableServiceAccountKeyCreation`.)
 
-## 4. Get the refresh token
+## 4. Share the interview calendar with the service account
 
-1. Open <https://developers.google.com/oauthplayground>.
-2. Gear icon (top right) → tick **Use your own OAuth credentials** → paste the Client ID and Client secret → close.
-3. Left side, under "Input your own scopes", type `https://www.googleapis.com/auth/calendar.events` → **Authorize APIs**.
-4. Sign in with the same Google account and allow access ("Google hasn't verified this app" may show: **Advanced → Go to MCCIA AppHub**,
-   it is your own app).
-5. **Exchange authorization code for tokens**. Copy the **Refresh token** (it starts with `1//`).
+1. In Google Calendar (as an MCCIA user), create a calendar for interviews (**Other calendars → + → Create new calendar**, e.g.
+   `MCCIA Interviews`), or pick an existing shared one.
+2. That calendar's **Settings and sharing → Share with specific people → Add people**: paste the service account's email, permission
+   **Make changes to events** → **Send**.
+3. On the same page, under **Integrate calendar**, copy the **Calendar ID** (e.g. `c_abc123…@group.calendar.google.com`).
 
 ## 5. Add to Vercel
 
@@ -52,26 +54,44 @@ Vercel → the App Hub project → **Settings → Environment Variables**, for *
 
 | Name | Value |
 |---|---|
-| `GOOGLE_CALENDAR_CLIENT_ID` | the Client ID from step 3 |
-| `GOOGLE_CALENDAR_CLIENT_SECRET` | the Client secret from step 3 |
-| `GOOGLE_CALENDAR_REFRESH_TOKEN` | the refresh token from step 4 |
-| `GOOGLE_CALENDAR_ID` | optional: leave it out to use the account's own calendar (`primary`), or a shared calendar's ID (Google Calendar → the calendar's settings → *Integrate calendar* → Calendar ID) |
+| `GOOGLE_SERVICE_ACCOUNT_EMAIL` | the service account's email (step 3) |
+| `GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY` | from the JSON file, the value of `"private_key"`: everything from `-----BEGIN PRIVATE KEY-----` to `-----END PRIVATE KEY-----\n`. Paste it as it is, with the `\n` in it (the App Hub turns them into line breaks), or with real line breaks. |
+| `GOOGLE_CALENDAR_ID` | the Calendar ID from step 4 |
 
-Then **Redeploy**. In **Schedule interview**, "Google Meet (auto-generated)" now appears as the first meeting type.
+Delete the old `GOOGLE_CALENDAR_CLIENT_ID`, `GOOGLE_CALENDAR_CLIENT_SECRET` and `GOOGLE_CALENDAR_REFRESH_TOKEN` if they are there: they
+are no longer read.
+
+Then **Redeploy**. Scheduled interviews now appear on that calendar.
+
+## 6. (Optional, Google Workspace only) Guests, invitations and Google Meet
+
+This lets the service account act as one MCCIA user (for example `aistudio@mcciapune.com`), so its events can have guests and Meet links.
+A **Google Workspace super admin** does it once:
+
+1. In Google Cloud, open the service account → **Details** → copy the **Unique ID** (a long number; also the `client_id` in the JSON file).
+2. <https://admin.google.com> → **Security → Access and data control → API controls → Manage Domain Wide Delegation → Add new**.
+   - Client ID: that Unique ID.
+   - OAuth scopes: `https://www.googleapis.com/auth/calendar`
+   - **Authorise**.
+3. In Vercel add `GOOGLE_CALENDAR_IMPERSONATE` = the MCCIA user to act as (e.g. `aistudio@mcciapune.com`). That user must be able to edit
+   the calendar in `GOOGLE_CALENDAR_ID`. Its own calendar also works: then `GOOGLE_CALENDAR_ID` can be that user's email or `primary`.
+4. **Redeploy**. "Google Meet (auto-generated)" is now the first meeting type in **Schedule interview**. Invitations come from that user.
 
 ---
 
 ## If something goes wrong
 
-The schedule form shows the reason, and nothing is saved, so HR can choose "Other link" and carry on.
+The schedule form shows the reason, and nothing is saved, so HR can choose "Other link" and carry on. Details are in Vercel → Logs,
+search `[recruitment] Google`.
 
-- **"Google Calendar's sign-in has expired or was revoked"**: the refresh token no longer works (the app was left in *Testing*, the
-  password changed, or access was removed at <https://myaccount.google.com/permissions>). Repeat step 4 and replace
-  `GOOGLE_CALENDAR_REFRESH_TOKEN`.
-- **"The Google calendar … was not found"**: `GOOGLE_CALENDAR_ID` is wrong, or that account cannot edit the calendar. Remove it to use
-  `primary`.
-- **"Google Calendar refused the event (403)"**: the Calendar API is not enabled (step 2), or the `calendar.events` scope was not given
-  (step 4).
-- Details are in Vercel → Logs: search `[recruitment] Google`.
+- **"Google refused the service account's sign-in"**: the email or private key is wrong or incomplete. Paste the whole `private_key`
+  again, including the BEGIN and END lines.
+- **"The Google calendar … was not found, or it is not shared with the service account"**: check `GOOGLE_CALENDAR_ID`, and that step 4
+  shared it with the service account's email.
+- **"The service account may not change that calendar"**: the share in step 4 must be **Make changes to events**, and the Calendar API
+  must be on (step 2).
+- **"Google refused to let the service account act as GOOGLE_CALENDAR_IMPERSONATE"**: step 6.2 was not done, used another Client ID, or
+  a different scope.
+- **"Google does not let the service account invite guests"**: step 6 is missing; schedule with "Other link" or "In person", or set it up.
 
-To switch the integration off, delete the `GOOGLE_CALENDAR_*` variables and redeploy. Interviews already scheduled keep their Meet links.
+To switch the integration off, delete the `GOOGLE_*` variables and redeploy. Interviews already scheduled keep their links.

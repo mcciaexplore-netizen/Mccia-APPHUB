@@ -41,6 +41,7 @@
     "test:e2e:password-reset": "node tests/e2e/password-reset.mjs"
   },
   "dependencies": {
+    "@googleapis/calendar": "^20.2.0",
     "@neondatabase/serverless": "^1.1.0",
     "@react-pdf/renderer": "^4.9.0",
     "@tiptap/core": "^3.33.1",
@@ -58,6 +59,7 @@
     "docx": "^9.15.3",
     "drizzle-orm": "^0.45.3",
     "fflate": "^0.8.3",
+    "google-auth-library": "^11.3.4",
     "jose": "^6.2.13",
     "jszip": "^3.10.2",
     "leaflet": "^1.9.4",

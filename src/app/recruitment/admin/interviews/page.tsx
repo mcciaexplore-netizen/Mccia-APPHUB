@@ -2,7 +2,7 @@ import Link from "next/link";
 import { InterviewButtons } from "@/components/recruitment/CandidateActions";
 import { ScheduleButton } from "@/components/recruitment/ToolbarButtons";
 import { Badge, MeetingBadge, PageTitle, dateTimeIST } from "@/components/recruitment/ui";
-import { googleCalendarConfigured } from "@/lib/recruitment/google-calendar";
+import { googleCanInvite } from "@/lib/recruitment/google-calendar";
 import { requireRecruiter } from "@/lib/recruitment/dal";
 import { listInterviews, type InterviewRow } from "@/lib/recruitment/interviews";
 import { INTERVIEW_STATUS_LABEL, REC_INTERVIEW_STATUSES } from "@/lib/recruitment/rec.manifest";
@@ -38,7 +38,7 @@ export default async function Interviews({ searchParams }: { searchParams: Promi
   const shift = (days: number) => istDay(new Date(weekStart.getTime() + days * 86_400_000 + 3600_000));
   return (
     <div className="page-enter space-y-5">
-      <PageTitle title="Interviews" actions={<><Link className={tabs("list")} href="?view=list">List</Link><Link className={tabs("calendar")} href="?view=calendar">Calendar</Link><ScheduleButton templates={templates} googleMeet={googleCalendarConfigured()} /></>} />
+      <PageTitle title="Interviews" actions={<><Link className={tabs("list")} href="?view=list">List</Link><Link className={tabs("calendar")} href="?view=calendar">Calendar</Link><ScheduleButton templates={templates} googleMeet={googleCanInvite()} /></>} />
       {view === "list" ? (
         <>
           <form className="glass flex flex-wrap items-end gap-3 p-4">

@@ -131,7 +131,7 @@ export function ScheduleInterviewDialog({ candidate, templates, onClose, googleM
             <label className="flex items-center gap-1.5"><input type="radio" name="meeting-type" checked={where === "other"} onChange={() => setWhere("other")} /> Other link (Zoom / Teams / Meet)</label>
             <label className="flex items-center gap-1.5"><input type="radio" name="meeting-type" checked={where === "in_person"} onChange={() => setWhere("in_person")} /> In person</label>
           </div>
-          {where === "google_meet" && <p className="rounded-[8px] bg-green-tint px-3 py-2 text-xs text-brand-green-text">The Meet link will be auto-generated, and Google Calendar invites the interviewer, the candidate and you.</p>}
+          {where === "google_meet" && <p className="rounded-[8px] bg-green-tint px-3 py-2 text-xs text-brand-green-text">Meet link will be auto-generated. Google Calendar invites the interviewer, the candidate and you.</p>}
           {where === "other" && (
             <>
               <input className="input" aria-label="Meeting link" type="url" placeholder="Paste Google Meet / Zoom / Teams link" maxLength={500} value={link} onChange={(e) => setLink(e.target.value)} />

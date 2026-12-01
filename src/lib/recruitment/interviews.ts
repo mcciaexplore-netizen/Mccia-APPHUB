@@ -6,7 +6,7 @@ import { RecError } from "./dal";
 import { randomBytes } from "node:crypto";
 import { activePerson, peopleByIds, senderAddress, siteUrl, type Person } from "./host-adapter";
 import { buildIcs, eventDescription, eventTitle, type IcsInterview } from "./ics";
-import { createInterviewEvent, deleteInterviewEvent, googleCalendarConfigured, GoogleCalendarError } from "./google-calendar";
+import { createInterviewEvent, deleteInterviewEvent, googleCalendarConfigured, googleCanInvite, GoogleCalendarError } from "./google-calendar";
 import { interviewCancelled, interviewScheduled } from "./notify";
 import type { RecInterviewStatus, RecOutcome, RecStage } from "./rec.manifest";
 import { getCandidate } from "./candidates";
@@ -96,7 +96,7 @@ export async function scheduleInterview(v: { candidateId: string; roundNumber: n
   const interviewer = await activePerson(v.interviewerId);
   if (!interviewer) throw new RecError("Choose an interviewer from the App Hub's people.");
   const google = googleCalendarConfigured();
-  if (v.meetingType === "google_meet" && !google) throw new RecError("Google Meet links need Google Calendar to be connected (docs/google-calendar-setup.md). Choose \"Other link\" or \"In person\".");
+  if (v.meetingType === "google_meet" && !googleCanInvite()) throw new RecError("Google Meet links need Google Calendar connected with a Workspace user to act as (docs/google-calendar-setup.md). Choose \"Other link\" or \"In person\".");
   const location = v.meetingType === "in_person" ? v.location : null;
   const pasted = v.meetingType === "other" ? v.meetingLink : null;
   let g: Awaited<ReturnType<typeof createInterviewEvent>> | null = null;
@@ -128,7 +128,9 @@ export async function scheduleInterview(v: { candidateId: string; roundNumber: n
     await interviewScheduled({ id: c.id, name: c.name, email: c.email, jobId: c.jobId, departmentId: c.departmentId }, { title: c.jobTitle, department: c.department },
       { id: iv.id, roundName: iv.roundName, roundNumber: iv.roundNumber, roundTotal: iv.jobRounds, scheduledAt: iv.scheduledAt, durationMinutes: iv.durationMinutes,
         meetingType: iv.meetingType, location: iv.location, joinLink: iv.joinLink, ics: interviewCalendar(iv, interviewer),
-        calendarUrl: iv.googleEventLink ?? (iv.calendarToken ? calendarUrl(iv.calendarToken) : null), googleInvited: !!iv.googleEventId },
+        // The Google event's page only when its guests were invited (others could not open it); else our calendar file.
+        calendarUrl: (iv.googleEventId && googleCanInvite() ? iv.googleEventLink : null) ?? (iv.calendarToken ? calendarUrl(iv.calendarToken) : null),
+        googleInvited: !!iv.googleEventId && googleCanInvite() },
       interviewer, actor.email && actor.email.toLowerCase() !== interviewer.email.toLowerCase() ? { email: actor.email, name: actor.name } : null);
   }
   return r.id;

@@ -4,7 +4,7 @@ import { sql } from "drizzle-orm";
 import { Briefcase, ExternalLink, FileText, Mail, Phone } from "lucide-react";
 import { CandidateActions, InterviewButtons, NoteForm, OfferButtons, RescreenButton } from "@/components/recruitment/CandidateActions";
 import { Badge, MeetingBadge, OfferBadge, StageBadge, dateIST, dateTimeIST, rupees } from "@/components/recruitment/ui";
-import { googleCalendarConfigured } from "@/lib/recruitment/google-calendar";
+import { googleCanInvite } from "@/lib/recruitment/google-calendar";
 import { candidateTimeline } from "@/lib/recruitment/activity";
 import { aiConfigured } from "@/lib/recruitment/ai";
 import { getCandidate } from "@/lib/recruitment/candidates";
@@ -57,7 +57,7 @@ export default async function CandidatePage({ params, searchParams }: { params: 
               <span className="flex items-center gap-1.5"><Briefcase size={14} aria-hidden /> {c.experienceYears != null ? `${c.experienceYears} years` : "Experience not given"}{c.currentCompany ? ` · ${c.currentCompany}` : ""}</span>
             </p>
           </div>
-          <CandidateActions c={{ id: c.id, name: c.name, jobTitle: c.jobTitle, status: c.status, rounds: c.interviewRounds, roundNames: c.roundNames, done }} templates={templates} googleMeet={googleCalendarConfigured()} />
+          <CandidateActions c={{ id: c.id, name: c.name, jobTitle: c.jobTitle, status: c.status, rounds: c.interviewRounds, roundNames: c.roundNames, done }} templates={templates} googleMeet={googleCanInvite()} />
         </div>
         <ol className="grid grid-cols-6 gap-1.5" aria-label="Pipeline stage">
           {live.map((s, i) => (
