@@ -3,7 +3,7 @@ import { NextResponse } from "next/server";
 import { assertProfile, HrError, HttpError, isUuid, type HrViewer } from "./dal";
 import { HrCryptoError } from "./crypto";
 import { StorageError } from "./storage";
-import { cleanRow, cleanSection, docTab, PRIVATE_CATEGORIES, type RowKind, type SectionKey } from "./fields";
+import { SELF_EMPLOYMENT_VIEW, SELF_PERSONAL_EDIT, cleanRow, cleanSection, docTab, PRIVATE_CATEGORIES, type RowKind, type SectionKey } from "./fields";
 import {
   addDocument, audit, beginUpload, deleteDocument, deleteRow, documentById, documentLink, listDocuments, listRows, readSection, saveRow, saveSection, setPhoto,
 } from "./profile";
@@ -76,17 +76,23 @@ export function sectionRoute(section: SectionKey): { GET: Handler; PATCH: Handle
         if (!v.canReveal) throw new HttpError(403, "Only the HR Admin can see the full numbers.");
         await audit(id, section, "view", `Viewed full ${section === "bank" ? "bank" : "identity"} details`, {}, actorOf(v));
       }
-      const values = await readSection(id, section, reveal);
+      let values = await readSection(id, section, reveal);
+      // Their own Employment: only what the person is shown on the page.
+      if (!v.canViewAll && section === "employment") values = Object.fromEntries(Object.entries(values).filter(([k]) => SELF_EMPLOYMENT_VIEW.includes(k)));
       const rows = Object.fromEntries(await Promise.all((ROW_KINDS[section] ?? []).map(async (k) => [k, await listRows(id, k)] as const)));
       return ok({ values, rows });
     }),
     PATCH: wrap(async (req, id) => {
       const v = await assertProfile(id, section, true);
       const b = await body(req);
-      if (b.op && b.op !== "save") return rowOp(section, id, b, v);
+      if (b.op && b.op !== "save") {
+        if (!v.canEdit) throw new HttpError(403, "Only the HR Admin can change HR profiles.");
+        return rowOp(section, id, b, v);
+      }
       const c = cleanSection(section, (b.values as Record<string, unknown>) ?? {});
       if (!c.ok) throw new HrError(c.error);
-      await saveSection(id, section, c.values, actorOf(v));
+      // The person on their own profile: only their own personal fields change; the rest (employee ID...) stays as HR left it.
+      await saveSection(id, section, c.values, actorOf(v), v.canEdit ? undefined : SELF_PERSONAL_EDIT);
       return ok({ ok: true });
     }),
   };

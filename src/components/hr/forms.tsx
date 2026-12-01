@@ -130,13 +130,18 @@ export function FieldsForm({ fields, initial, l, onSave, onCancel, saveLabel = "
  * A section of the profile: its fields as a list, and for HR Admin an Edit button that turns it into a form in place. Masked fields (identity,
  * bank) show "•••• 1234"; HR Admin can press Show to see one in full, and editing loads the full values first (each view is logged).
  */
-export function SectionCard({ employeeId, section, values, l, canEdit, canReveal, title, children }: {
+export function SectionCard({ employeeId, section, values, l, canEdit, canReveal, title, children, viewKeys, editKeys, startEditing = false }: {
   employeeId: string; section: SectionKey; values: Values; l: Lookups; canEdit: boolean; canReveal: boolean; title?: string; children?: React.ReactNode;
+  /** Only these fields are shown (a person's own Employment). */ viewKeys?: readonly string[];
+  /** Only these fields are in the form (a person editing their own Personal details). */ editKeys?: readonly string[];
+  /** Opens straight in the form ("Fill now"). */ startEditing?: boolean;
 }) {
   const router = useRouter();
   const toast = useToast();
   const def = SECTIONS[section];
-  const [editing, setEditing] = useState<Values | null>(null);
+  const shownFields = viewKeys ? def.fields.filter((f) => viewKeys.includes(f.key)) : def.fields;
+  const formFields = editKeys ? def.fields.filter((f) => editKeys.includes(f.key)) : def.fields;
+  const [editing, setEditing] = useState<Values | null>(canEdit && startEditing ? values : null);
   const [full, setFull] = useState<Values | null>(null);
   const [shownKeys, setShownKeys] = useState<Set<string>>(new Set());
   const masked = def.fields.some((f) => f.mask);
@@ -157,7 +162,7 @@ export function SectionCard({ employeeId, section, values, l, canEdit, canReveal
     return (
       <Panel title={title ?? def.title}>
         <FieldsForm
-          fields={def.fields}
+          fields={formFields}
           initial={editing}
           l={l}
           onCancel={() => setEditing(null)}
@@ -189,7 +194,7 @@ export function SectionCard({ employeeId, section, values, l, canEdit, canReveal
       )}
     >
       <dl className="grid gap-x-6 gap-y-4 sm:grid-cols-2">
-        {def.fields.map((f) => {
+        {shownFields.map((f) => {
           const isShown = f.mask && shownKeys.has(f.key) && full;
           const v = isShown ? full![f.key] : values[f.key];
           return (

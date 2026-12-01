@@ -161,9 +161,13 @@ export async function hasEncrypted(id: string, key: "identity" | "bank"): Promis
   return (await q(sql`select 1 from ${sql.raw(TABLE[key])} where employee_id = ${id}`)).length > 0;
 }
 
-/** Saves a section (the values already checked by cleanSection), writing hub fields back to the hub and Attendance, and logs what changed. */
-export async function saveSection(id: string, key: SectionKey, values: Values, actor: Actor): Promise<void> {
+/**
+ * Saves a section (the values already checked by cleanSection), writing hub fields back to the hub and Attendance, and logs what changed.
+ * With `onlyKeys`, only those fields change and every other keeps its saved value (a person editing their own Personal details).
+ */
+export async function saveSection(id: string, key: SectionKey, input: Values, actor: Actor, onlyKeys?: readonly string[]): Promise<void> {
   const before = await readSection(id, key, true);
+  const values: Values = onlyKeys ? { ...before, ...Object.fromEntries(onlyKeys.map((k) => [k, input[k] ?? null])) } : input;
   const fields = SECTIONS[key].fields.filter((f) => !f.readOnly);
   const own = Object.fromEntries(fields.filter((f) => !f.hub).map((f) => [f.key, values[f.key] ?? null]));
   const str = (v: unknown) => (v == null || v === "" ? null : String(v));

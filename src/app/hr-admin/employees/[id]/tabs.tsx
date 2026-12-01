@@ -5,7 +5,7 @@ import { RowsTable } from "@/components/hr/RowsTable";
 import { DocSlots, DocumentStore } from "@/components/hr/Documents";
 import { AdminNote } from "@/components/hr/bits";
 import { Badge, Bars, Card, Stat, dayTone, fmtDay, fmtMoment, type Tone } from "@/components/hr/ui";
-import { DOC_SLOTS, rupees, type SectionKey } from "@/lib/hr/fields";
+import { DOC_SLOTS, SELF_EMPLOYMENT_VIEW, SELF_PERSONAL_EDIT, rupees, type SectionKey } from "@/lib/hr/fields";
 import { hrCryptoConfigured, HrCryptoError } from "@/lib/hr/crypto";
 import type { HrViewer } from "@/lib/hr/dal";
 import { listDocuments, listRows, readSection } from "@/lib/hr/profile";
@@ -14,7 +14,8 @@ import { eachDay, formatMonth, istDay, monthRange, shiftMonth, weekday } from "@
 
 /** The body of each profile tab (server side). Edits happen in the client pieces, through /api/hr-admin/employees/<id>/<section>. */
 
-type Ctx = { id: string; viewer: HrViewer; self: boolean; l: Lookups; month: string; year: number };
+/** `self`: the person on their own profile; `edit`: open the Personal form at once ("Fill now"). */
+type Ctx = { id: string; viewer: HrViewer; self: boolean; l: Lookups; month: string; year: number; edit: boolean };
 
 const href = (id: string, tab: string, extra: Record<string, string> = {}) => `/hr-admin/employees/${id}?${new URLSearchParams({ tab, ...extra }).toString()}`;
 
@@ -38,7 +39,14 @@ export async function SectionTab({ c, section }: { c: Ctx; section: SectionKey }
   const docs = slots ? await listDocuments(c.id, { tab: section, hidePrivate: c.self }) : [];
   return (
     <div className="space-y-5">
-      <SectionCard employeeId={c.id} section={section} values={values} l={c.l} canEdit={c.viewer.canEdit} canReveal={c.viewer.canReveal}>
+      <SectionCard
+        employeeId={c.id} section={section} values={values} l={c.l} canReveal={c.viewer.canReveal}
+        // A person fills in their own Personal details (only their own fields); everything else is HR's.
+        canEdit={c.viewer.canEdit || (c.self && section === "personal")}
+        editKeys={c.self ? SELF_PERSONAL_EDIT : undefined}
+        viewKeys={c.self && section === "employment" ? SELF_EMPLOYMENT_VIEW : undefined}
+        startEditing={c.edit && section === "personal"}
+      >
         {slots && <DocSlots employeeId={c.id} slots={slots} docs={docs} canEdit={c.viewer.canEdit} />}
       </SectionCard>
       {section === "identity" && c.viewer.canViewAll && !c.viewer.canReveal && <p className="text-xs text-subtle">Numbers are masked. Only the HR Admin can see them in full.</p>}
