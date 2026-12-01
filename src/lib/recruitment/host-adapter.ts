@@ -5,7 +5,8 @@ import { db, rowsOf } from "./db";
 import { users, type User } from "@/db/schema";
 import { getCurrentUser as hostCurrentUser } from "@/lib/permissions";
 import { notifyUsers } from "@/lib/notifications";
-import { escapeHtml, sendMail as hostSendMail, type MailResult } from "@/lib/mail";
+import { sendMail as hostSendMail, type MailResult } from "@/lib/mail";
+import { renderEmail } from "./email-layout";
 import { siteUrl as hostSiteUrl } from "@/lib/site-url";
 
 /**
@@ -99,14 +100,23 @@ export async function notify(notices: { userId: string; title: string; body?: st
   }
 }
 
-/** Email through the hub's SMTP settings. Plain text is turned into simple HTML (links made clickable). Never throws. */
-export async function sendMail(to: string, subject: string, text: string): Promise<MailResult> {
-  const html = `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.55;color:#0f172a">${text
-    .split("\n")
-    .map((line) => (/^https?:\/\//.test(line.trim()) ? `<a href="${escapeHtml(line.trim())}">${escapeHtml(line.trim())}</a>` : escapeHtml(line)))
-    .join("<br>")}</div>`;
+/**
+ * Recruitment's sender and reply address. REC_MAIL_FROM (optional, e.g. "MCCIA Careers <noreply@mcciapune.com>") replaces SMTP_FROM for
+ * these emails; the Zoho account in SMTP_USER must be allowed to send as it (an alias), or Zoho refuses the message. Replies go to
+ * REC_MAIL_REPLY_TO, default hr@mcciapune.com.
+ */
+export const recReplyTo = () => (process.env.REC_MAIL_REPLY_TO ?? "").trim() || "hr@mcciapune.com";
+const recFrom = () => (process.env.REC_MAIL_FROM ?? "").trim() || undefined;
+
+/**
+ * Email through the hub's SMTP settings, in MCCIA's layout (logo, message, footer) with a plain-text version. `text` is written as in the
+ * templates (email-layout.ts). Never throws.
+ */
+export async function sendMail(to: string, subject: string, text: string, opts: { button?: { label: string; url: string } | null } = {}): Promise<MailResult> {
+  const base = siteUrl();
+  const { html, text: plain } = renderEmail(text, { logoUrl: base ? `${base}/mccia-logo.png` : null, button: opts.button });
   try {
-    return await hostSendMail(to, subject, html);
+    return await hostSendMail(to, subject, html, { text: plain, replyTo: recReplyTo(), from: recFrom() });
   } catch {
     return "failed";
   }

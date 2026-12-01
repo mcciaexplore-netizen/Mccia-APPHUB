@@ -50,7 +50,9 @@ export async function listCandidates(f: CandidateFilter, limit = 1000): Promise<
   if (f.to && /^\d{4}-\d{2}-\d{2}$/.test(f.to)) c.push(sql`c.created_at < ${new Date(new Date(`${f.to}T00:00:00+05:30`).getTime() + 86_400_000)}`);
   if (f.q?.trim()) {
     const like = `%${f.q.trim().replace(/[\\%_]/g, (m) => `\\${m}`)}%`;
-    c.push(sql`(c.name ilike ${like} or c.email ilike ${like})`);
+    // A reference from the candidate's emails (REC-1A2B3C4D) finds them too.
+    const ref = /^(?:REC-)?([0-9a-f]{8})$/i.exec(f.q.trim());
+    c.push(ref ? sql`(c.name ilike ${like} or c.email ilike ${like} or c.id::text like ${`${ref[1].toLowerCase()}%`})` : sql`(c.name ilike ${like} or c.email ilike ${like})`);
   }
   return rowsOf<Record<string, unknown>>(await db.execute(sql`${SELECT} where ${sql.join(c, sql` and `)} order by c.created_at desc limit ${limit}`)).map(toRow);
 }
@@ -171,6 +173,7 @@ export async function setStage(ids: string[], stage: RecStage, actor: { id: stri
     const c = { id: m.id, name: m.name, email: m.email, jobId: m.job_id, departmentId: m.department_id };
     if (stage === "shortlisted") await emailCandidate(c, "shortlisted", { job: m.job_title, department: m.department });
     if (stage === "rejected") await emailCandidate(c, "rejected", { job: m.job_title, department: m.department });
+    if (stage === "hired") await emailCandidate(c, "hired", { job: m.job_title, department: m.department });
   }
   return moved.length;
 }

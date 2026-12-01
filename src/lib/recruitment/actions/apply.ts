@@ -3,6 +3,7 @@
 import { after } from "next/server";
 import { screenCandidate } from "../ai";
 import { createApplication, openJob, startExtraUpload, startResumeUpload } from "../candidates";
+import { applicationEmailToStaff } from "../notify";
 import { RecError, run, type ActionResult } from "../dal";
 import { recEnabled } from "../flags";
 import { formByToken } from "../forms";
@@ -37,7 +38,11 @@ export async function submitPublicApplication(token: string, input: unknown): Pr
     const job = await openJob(jobId);
     if (!job) throw new RecError("This job is no longer taking applications.");
     const r = await createApplication(v, { job, formId: form.id, fields: form.fields, internalUserId: null });
-    after(() => screenCandidate(r.id).then(() => undefined));
+    // Screen once the "thank you" has gone back, then email the department's managers and HR with the score.
+    after(async () => {
+      await screenCandidate(r.id);
+      await applicationEmailToStaff(r.id);
+    });
     return r;
   });
 }

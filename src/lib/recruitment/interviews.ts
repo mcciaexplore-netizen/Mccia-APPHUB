@@ -63,7 +63,7 @@ export async function scheduleInterview(v: { candidateId: string; roundNumber: n
   await db.execute(sql`update rec_candidates set status = 'interview', status_changed_at = now(), updated_at = now() where id = ${c.id} and status in ('new', 'screening', 'shortlisted')`);
   await logActivity({ candidateId: c.id, jobId: c.jobId, departmentId: c.departmentId, actor, kind: "interview", message: `${v.roundName} scheduled with ${interviewer.name}` });
   await interviewScheduled({ id: c.id, name: c.name, email: c.email, jobId: c.jobId, departmentId: c.departmentId }, { title: c.jobTitle, department: c.department },
-    { id: r.id, roundName: v.roundName, scheduledAt: at, durationMinutes: v.durationMinutes, location: v.location, meetingLink: v.meetingLink }, interviewer);
+    { id: r.id, roundName: v.roundName, roundNumber: v.roundNumber, roundTotal: c.interviewRounds, scheduledAt: at, durationMinutes: v.durationMinutes, location: v.location, meetingLink: v.meetingLink }, interviewer);
   return r.id;
 }
 

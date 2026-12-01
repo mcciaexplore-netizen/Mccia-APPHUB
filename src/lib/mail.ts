@@ -24,10 +24,17 @@ function getTransport(): Transport {
   return transport;
 }
 
-export async function sendMail(to: string, subject: string, html: string): Promise<MailResult> {
+/**
+ * Sends one email. `opts` (optional, for modules that need them): a plain-text version for mail apps that do not show HTML, a Reply-To
+ * address, and a From address other than SMTP_FROM (the SMTP account must be allowed to send as it, as Zoho requires).
+ */
+export async function sendMail(to: string, subject: string, html: string, opts: { text?: string; replyTo?: string; from?: string } = {}): Promise<MailResult> {
   if (!mailConfigured()) return "not_configured";
   try {
-    await getTransport().sendMail({ from: process.env.SMTP_FROM!.trim(), to, subject, html });
+    await getTransport().sendMail({
+      from: opts.from?.trim() || process.env.SMTP_FROM!.trim(), to, subject, html,
+      ...(opts.text ? { text: opts.text } : {}), ...(opts.replyTo ? { replyTo: opts.replyTo } : {}),
+    });
     return "sent";
   } catch (e) {
     console.error("[hub] could not send email:", e instanceof Error ? e.message : "unknown error"); // never the message body: it holds a link

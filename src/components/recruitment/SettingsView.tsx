@@ -119,7 +119,10 @@ function Emails({ initial }: { initial: Email[] }) {
   const set = (k: string, p: Partial<Email>) => setList((l) => l.map((x) => (x.key === k ? { ...x, ...p } : x)));
   return (
     <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); act(() => saveEmailTemplatesAction(Object.fromEntries(list.map((x) => [x.key, { subject: x.subject, body: x.body }])))); }}>
-      <p className="text-sm text-muted">The emails candidates get. Placeholders: {"{candidate} {job} {department} {date} {time} {round} {location} {link} {salary} {joining} {expires}"}. A line that is only a placeholder with nothing to fill is left out.</p>
+      <p className="text-sm text-muted">
+        The emails candidates get, sent in MCCIA&apos;s layout with the logo; replies go to HR. Placeholders: {"{candidate} {job} {department} {date} {reference} {round} {round_number} {round_total} {time} {duration} {interviewer} {location} {link} {salary} {joining} {expires} {reply_to}"}.
+        A line with a placeholder that has nothing to fill is left out. Lines starting with &quot;• &quot; become a list; a line with just [[button]] becomes the offer button.
+      </p>
       {list.map((x) => (
         <fieldset key={x.key} className="glass space-y-2 p-4">
           <legend className="px-1 text-sm font-bold text-ink">{x.label}</legend>
