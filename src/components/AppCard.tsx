@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { ArrowRight, ArrowUpRight, Clock, Users } from "lucide-react";
+import Image from "next/image";
 import { Icon } from "@/components/Icon";
+import { appLogo } from "@/lib/app-logos";
 import { LaunchLink } from "@/components/LaunchLink";
 
 /**
@@ -37,6 +39,8 @@ export function AppCard({ app, deptName, canOpenUnavailable = false, href, cta, 
   /** Requests waiting for this person (the Approval System card). */ waiting?: number;
 }) {
   const status = app.status;
+  // Applications with their own logo picture (Attendance) show it instead of the coloured square and icon.
+  const logo = appLogo(app.path);
   const blocked = status === "unavailable" && !canOpenUnavailable;
   const builtIn = !!app.path && !app.ssoSlug;
   const external = !href && !builtIn;
@@ -46,9 +50,13 @@ export function AppCard({ app, deptName, canOpenUnavailable = false, href, cta, 
   const inner = (
     <>
       <span className="flex items-start justify-between gap-2">
-        <span aria-hidden className="grid h-11 w-11 shrink-0 place-items-center rounded-[10px] bg-[color:var(--tile-ink)] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.25)]">
-          <Icon name={app.icon} size={22} />
-        </span>
+        {logo ? (
+          <Image src={logo} alt="" aria-hidden width={44} height={44} className="h-11 w-11 shrink-0 rounded-[10px] object-cover shadow-[0_1px_3px_rgba(15,23,42,0.18)]" />
+        ) : (
+          <span aria-hidden className="grid h-11 w-11 shrink-0 place-items-center rounded-[10px] bg-[color:var(--tile-ink)] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.25)]">
+            <Icon name={app.icon} size={22} />
+          </span>
+        )}
         <span className="flex flex-wrap justify-end gap-1.5">
           {!!waiting && <span className="rounded-pill bg-brand-red px-2.5 py-0.5 text-xs font-bold text-white">{waiting} waiting for you</span>}
           {status && <span className={`rounded-pill px-2.5 py-0.5 text-xs font-semibold ${STATUS[status].cls}`}>{STATUS[status].label}</span>}

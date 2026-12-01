@@ -1,10 +1,12 @@
 "use client";
 
+import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { ArrowLeft, BarChart3, ClipboardList, CalendarCheck, CalendarDays, CheckSquare, Clock, Home, LayoutGrid, Settings, Sun, UserRound, Users, Wallet, type LucideIcon } from "lucide-react";
 import { ATT_NAV, BOTTOM_NAV, navFor, type AttNavItem, type AttRole, type AttSection } from "@/lib/attendance/att.manifest";
 import { InstallButton } from "@/components/attendance/pwa/InstallButton";
+import { ATTENDANCE_LOGO } from "@/lib/app-logos";
 
 const ICONS: Record<AttNavItem["icon"], LucideIcon> = {
   home: Home,
@@ -44,7 +46,10 @@ export function AttSidebar({ section, roles, badges = {} }: { section: AttSectio
       <Link href="/" className="mb-4 inline-flex items-center gap-1.5 px-4 text-[0.68rem] font-bold uppercase tracking-[0.18em] text-gray-400 hover:text-(--att-text)" title="Back to the App Hub">
         <ArrowLeft size={13} aria-hidden /> App Hub
       </Link>
-      <p className="px-4 pb-2 text-[0.66rem] font-bold uppercase tracking-widest text-gray-400">{ATT_NAV[section].title}</p>
+      <p className="flex items-center gap-2.5 px-4 pb-3">
+        <Image src={ATTENDANCE_LOGO} alt="" aria-hidden width={32} height={32} className="h-8 w-8 shrink-0 rounded-[8px]" />
+        <span className="text-sm font-bold text-(--att-text)">{ATT_NAV[section].title}</span>
+      </p>
       <ul className="relative z-10 flex flex-col gap-1">
         {items.map((i) => {
           const I = ICONS[i.icon];

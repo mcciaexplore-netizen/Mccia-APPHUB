@@ -11,7 +11,8 @@ export const dynamic = "force-dynamic";
 export const metadata: Metadata = {
   manifest: "/attendance/manifest.json",
   appleWebApp: { capable: true, title: "MCCIA People", statusBarStyle: "default" },
-  icons: { apple: "/icons/attendance-180.png" },
+  // The MCCIA Attendance System logo: the browser tab, the home screen on iPhones (the manifest has the rest).
+  icons: { icon: [{ url: "/icons/attendance-64.png", sizes: "64x64", type: "image/png" }, { url: "/icons/attendance-192.png", sizes: "192x192", type: "image/png" }], apple: "/icons/attendance-180.png" },
 };
 
 // Pinch-zoom stays on (people who need larger text can still zoom); inputs are 16px on phones, so iPhones do not zoom in on a tapped field.
