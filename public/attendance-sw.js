@@ -3,16 +3,32 @@
 //
 //   Pages (/attendance…): network first; a good copy is kept, so with no connection the last copy is shown (the page then says it is offline).
 //   Built files (/_next/static/…): cache first: their names change with every deploy.
+//   App icons (/icons/attendance-…): kept when the worker installs; network first (so a new logo shows at once), the kept copy when offline.
 //   Anything else (server actions, API calls, sign-in): straight to the network, never cached.
 //   A different person signing in on the same device: the kept pages are thrown away first (the page tells this worker who is signed in).
 //   Push: a push carries no message; the worker asks /api/attendance/push/latest (with the person's own sign-in) and shows that notice.
-const VERSION = "att-v1";
+// Raised to att-v2 with the MCCIA Attendance System logo: every installed copy takes the new worker and drops the old caches.
+const VERSION = "att-v2";
 const PAGES = `${VERSION}-pages`;
 const ASSETS = `${VERSION}-assets`;
 const META = `${VERSION}-meta`;
 const USER_KEY = "/__attendance-user";
 
-self.addEventListener("install", () => self.skipWaiting());
+const ICONS = ["/icons/attendance-icon.png", "/icons/attendance-64.png", "/icons/attendance-180.png", "/icons/attendance-192.png", "/icons/attendance-512.png", "/icons/attendance-maskable-512.png"];
+
+self.addEventListener("install", (event) => {
+  event.waitUntil(
+    (async () => {
+      try {
+        const assets = await caches.open(ASSETS);
+        await assets.addAll(ICONS.map((u) => new Request(u, { cache: "reload" })));
+      } catch {
+        // an icon that cannot be fetched now is fetched when it is needed
+      }
+      await self.skipWaiting();
+    })(),
+  );
+});
 
 self.addEventListener("activate", (event) => {
   event.waitUntil(
@@ -78,6 +94,22 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
+  if (ICONS.includes(url.pathname)) {
+    event.respondWith(
+      (async () => {
+        const assets = await caches.open(ASSETS);
+        try {
+          const res = await fetch(req, { cache: "no-cache" });
+          if (res.ok) event.waitUntil(assets.put(url.pathname, res.clone()));
+          return res;
+        } catch {
+          return (await assets.match(url.pathname)) || Response.error();
+        }
+      })(),
+    );
+    return;
+  }
+
   if (url.pathname.startsWith("/_next/static/")) {
     event.respondWith(
       (async () => {
@@ -104,7 +136,7 @@ self.addEventListener("push", (event) => {
       }
       await self.registration.showNotification((n && n.title) || "MCCIA People", {
         body: (n && n.body) || "Open Attendance for the latest.",
-        icon: "/icons/attendance-192.png",
+        icon: "/icons/attendance-icon.png",
         badge: "/icons/attendance-192.png",
         tag: "attendance",
         renotify: true,
