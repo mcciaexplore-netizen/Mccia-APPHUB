@@ -44,8 +44,9 @@ function Item({ label, wide, children }: { label: string; wide?: boolean; childr
  * the ride is cancelled, with a reason the rider is told).
  *
  * A driver or car with another ride that overlaps this one (2 hours either side; every day of a multi-day trip) is greyed out and says when:
- * "Busy 28 Nov–1 Dec". `busy` comes from the page (the server worked it out), so it is right the first time a drop-down is opened. For an emergency
- * an admin can press "Force assign": the busy ones can then be chosen, after a warning that names the other ride, and the server logs that it was forced.
+ * "Busy 28 Nov–1 Dec". `busy` comes from the page (the server worked it out), so it is right the first time a drop-down is opened. In Pending Requests a
+ * busy one simply can't be chosen. In All Trips only (`canForce`), for an emergency an admin can press "Force assign": the busy ones can then be chosen,
+ * after a warning that names the other ride, and the server logs that it was forced.
  */
 export function RideRowGroup({ ride: r, open, onToggle, onReject, variant, cols, now, drivers, vehicles, busy = NO_BUSY }: {
   ride: QueueRide; open: boolean; onToggle: () => void; onReject: (r: RideView) => void; variant: "upcoming" | "pending" | "trips"; cols: number; now: number;
@@ -78,7 +79,8 @@ export function RideRowGroup({ ride: r, open, onToggle, onReject, variant, cols,
   const offered = current && !drivers.some((d) => d.id === current) ? [{ id: current, name: r.driverName ?? "Current driver" }, ...drivers] : drivers;
   const driverBusy = (id: string) => id !== current && !!busy.drivers[id]?.length;
   const vehicleBusy = (id: string) => id !== r.vehicleId && !!busy.vehicles[id]?.length;
-  const anyBusy = editable && (offered.some((d) => driverBusy(d.id)) || vehicles.some((v) => vehicleBusy(v.id)));
+  const canForce = trips; // Force assign is an All Trips option; Pending Requests has none
+  const anyBusy = canForce && editable && (offered.some((d) => driverBusy(d.id)) || vehicles.some((v) => vehicleBusy(v.id)));
   const shownDriver = isPending ? pickDriver : chosen && chosen.over === current ? chosen.id : (current ?? "");
   const canNewOtp = trips && !r.expired && r.status === "assigned" && r.hasOtp;
 
@@ -126,7 +128,7 @@ export function RideRowGroup({ ride: r, open, onToggle, onReject, variant, cols,
   };
   const confirm = async () => {
     const w = { driver: driverBusy(pickDriver) ? busy.drivers[pickDriver] : undefined, vehicle: vehicleBusy(pickVehicle) ? busy.vehicles[pickVehicle] : undefined };
-    const forced = !!(w.driver || w.vehicle);
+    const forced = canForce && !!(w.driver || w.vehicle);
     if (forced && !(await warn(w))) return;
     await save(() => cabsApi(`/api/cabs/rides/${r.id}/assign`, "POST", { driverId: pickDriver, vehicleId: pickVehicle, ...(forced ? { force: true } : {}) }), "Ride assigned", () => {});
   };

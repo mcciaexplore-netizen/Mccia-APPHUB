@@ -11,7 +11,7 @@ export const metadata = { title: "Pending Requests · Cabs Admin · MCCIA App Hu
 /**
  * Pending Requests: rides waiting for a driver, the longest-waiting first, in the same compact table as Upcoming Rides. Choose a driver (and then a
  * vehicle) in the row and press the green Assign, or the red Cancel (with a reason the rider is told). A driver or vehicle with another ride that
- * overlaps is greyed out with its days; an admin can Force assign in an emergency.
+ * overlaps is greyed out with its days and can't be chosen here (All Trips has Force assign for an emergency).
  */
 export default async function PendingPage() {
   await requireAdminPage();

@@ -1045,7 +1045,10 @@ try {
   const carOpt = await pC.locator(`[data-vehicle-select] option[value="${v2.id}"]`).evaluate((o) => ({ off: o.disabled, text: o.textContent.trim() }));
   check("the Pending Requests row marks and disables the busy driver and vehicle, with when (\"(Busy 3 Dec, 10:00 AM)\"), leaves the free driver selectable, and offers Force assign",
     driverOpts.some((o) => o.id === dr2.id && o.off && /\(Busy .+\)$/.test(o.text)) && driverOpts.some((o) => o.id === dr1.id && !o.off)
-    && carOpt.off && /\(Busy .+\)/.test(carOpt.text) && (await pC.locator("[data-force-toggle]").count()) === 1, JSON.stringify({ driverOpts, carOpt }));
+    && carOpt.off && /\(Busy .+\)/.test(carOpt.text), JSON.stringify({ driverOpts, carOpt }));
+  check("Pending Requests has no Force assign option", (await pC.locator("[data-force-toggle]").count()) === 0 && (await A.page.getByText("Force assign").count()) === 0);
+  await go(A.page, "/cabs/admin/trips?status=pending");
+  check("…it is in All Trips: the same ride there offers Force assign", (await A.page.locator(`tr.ride-row[data-ride="${rC.id}"] [data-force-toggle]`).count()) === 1);
   const rLater = (await api(S.page, "/api/cabs/rides", "POST", { pickup: "ZZC Later Office", dropoff: "ZZC Later Station", scheduledFor: istSlot(3, 13) })).body;
   check("4 hours later the same driver and vehicle are free", (await api(A.page, `/api/cabs/rides/${rLater.id}/assign`, "POST", { driverId: dr2.id, vehicleId: v2.id })).status === 200);
 
