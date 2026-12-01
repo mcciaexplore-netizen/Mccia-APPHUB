@@ -1,6 +1,7 @@
 import { HubFrame, type ShellUser } from "@/components/HubFrame";
 import { UserMenu } from "@/components/UserMenu";
 import { getCurrentUser } from "@/lib/permissions";
+import { hrEnabled } from "@/lib/hr/dal";
 
 export type { ShellUser };
 
@@ -15,6 +16,6 @@ export async function HubShell({ user, unread, bleed = false, children }: {
   children: React.ReactNode;
 }) {
   const me = user ? await getCurrentUser() : null;
-  const menu = user ? <UserMenu name={user.name} email={me?.email ?? ""} role={user.role} avatarUrl={me?.avatarUrl ?? null} /> : null;
+  const menu = user ? <UserMenu name={user.name} email={me?.email ?? ""} role={user.role} avatarUrl={me?.avatarUrl ?? null} hrProfileHref={me && hrEnabled() ? `/hr-admin/employees/${me.id}` : null} /> : null;
   return <HubFrame user={user} unread={unread} bleed={bleed} menu={menu}>{children}</HubFrame>;
 }

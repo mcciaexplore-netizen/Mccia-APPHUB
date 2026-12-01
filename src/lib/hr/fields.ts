@@ -215,9 +215,38 @@ export const SECTIONS: Record<SectionKey, { title: string; fields: Field[] }> = 
   },
 };
 
-/** Sections stored encrypted, and those an employee never sees on their own profile. */
+/** Sections stored encrypted. */
 export const ENCRYPTED: readonly SectionKey[] = ["identity", "bank"];
-export const PRIVATE_FROM_SELF: readonly string[] = ["identity", "bank", "salary", "admin-log"];
+
+// ── Self view: a person looking at their own profile (without HR rights) ─────────────────────────────────────────
+
+/** The only tabs (and API sections) a person sees on their own profile. */
+export const SELF_SECTIONS: readonly string[] = ["personal", "employment", "attendance", "leave"];
+/** Personal fields a person may change themselves (not the employee ID, nor the sign-in email). */
+export const SELF_PERSONAL_EDIT: readonly string[] = [
+  "fullName", "dateOfBirth", "gender", "personalEmail", "mobile", "alternateContact", "currentAddress", "permanentAddress",
+  "emergencyName", "emergencyNumber", "emergencyRelation", "bloodGroup",
+];
+/** Employment fields a person sees of their own (HR fills them in). */
+export const SELF_EMPLOYMENT_VIEW: readonly string[] = ["designation", "departmentId", "joiningDate", "employmentType", "workLocation", "workingHours", "reportingManagerId"];
+
+/**
+ * How complete a person's own details are: personal details are 60% (fullName, date of birth, gender, personal email, mobile, current
+ * and permanent address), the emergency contact 20% more (name, number, relationship), the blood group the last 20%. Each part counts in
+ * proportion to the fields filled.
+ */
+export function profileCompletion(v: Values): { percent: number; missing: string[] } {
+  const parts: [string[], number][] = [
+    [["fullName", "dateOfBirth", "gender", "personalEmail", "mobile", "currentAddress", "permanentAddress"], 60],
+    [["emergencyName", "emergencyNumber", "emergencyRelation"], 20],
+    [["bloodGroup"], 20],
+  ];
+  const filled = (k: string) => v[k] != null && String(v[k]).trim() !== "";
+  const missing = parts.flatMap(([keys]) => keys.filter((k) => !filled(k)));
+  const percent = Math.round(parts.reduce((a, [keys, w]) => a + (w * keys.filter(filled).length) / keys.length, 0));
+  const labels = Object.fromEntries(SECTIONS.personal.fields.map((f) => [f.key, f.label]));
+  return { percent, missing: missing.map((k) => labels[k] ?? k) };
+}
 
 export type Values = Record<string, string | number | boolean | null>;
 export type Clean = { ok: true; values: Values } | { ok: false; error: string };

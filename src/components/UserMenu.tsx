@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { ChevronDown, KeyRound, LogOut, Moon, Sun, UserRound } from "lucide-react";
+import { ChevronDown, IdCard, KeyRound, LogOut, Moon, Sun, UserRound } from "lucide-react";
 import { logout } from "@/actions/auth";
 import { Avatar } from "@/components/Avatar";
 import { setHubThemePref, useHubTheme } from "@/components/HubTheme";
@@ -16,7 +16,9 @@ const item = "flex w-full items-center gap-2 rounded-sm px-3 py-2 text-sm text-m
  * role, then Edit Profile (the photo), the Dark mode switch, Change password and Sign out. Clicking the photo in the card is the same as
  * Edit Profile. The switch is for the hub's own pages: on the pages that keep their own look it is shown but off-limits, with the reason.
  */
-export function UserMenu({ name, email, role, avatarUrl }: { name: string; email: string; role: keyof typeof roleLabel; avatarUrl: string | null }) {
+export function UserMenu({ name, email, role, avatarUrl, hrProfileHref = null }: {
+  name: string; email: string; role: keyof typeof roleLabel; avatarUrl: string | null; /** "My HR Profile", when HR profiles are switched on. */ hrProfileHref?: string | null;
+}) {
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState(false);
   // A photo just saved shows at once; once the page has reloaded with it, the address from the server is the same and takes over.
@@ -56,6 +58,7 @@ export function UserMenu({ name, email, role, avatarUrl }: { name: string; email
           </div>
           <div className="border-t border-line pt-1">
             <button role="menuitem" className={item} onClick={edit}><UserRound size={15} /> Edit Profile</button>
+            {hrProfileHref && <Link href={hrProfileHref} role="menuitem" className={item}><IdCard size={15} /> My HR Profile</Link>}
             <div className="flex items-center gap-2 rounded-sm px-3 py-2 text-sm text-muted">
               {dark ? <Moon size={15} /> : <Sun size={15} />}
               <span className="min-w-0 flex-1">Dark mode</span>

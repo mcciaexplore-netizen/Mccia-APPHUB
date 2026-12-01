@@ -9,14 +9,14 @@ import { BackLink } from "@/components/BackLink";
 import { PhotoButton } from "@/components/hr/bits";
 import { StatusBadge } from "@/components/hr/ui";
 import { isUuid, requireProfile } from "@/lib/hr/dal";
-import { PRIVATE_FROM_SELF, STATUS_LABEL, TYPE_LABEL } from "@/lib/hr/fields";
-import { employeeHead, lookups } from "@/lib/hr/profile";
+import { SELF_SECTIONS, STATUS_LABEL, TYPE_LABEL, profileCompletion } from "@/lib/hr/fields";
+import { employeeHead, lookups, readSection } from "@/lib/hr/profile";
 import { isMonth, istDay } from "@/lib/attendance/time";
 import { AdminTab, AttendanceTab, DocumentsTab, LeaveTab, ListTab, PerformanceTab, ReportsTab, SalaryTab, SectionTab, type TabCtx } from "./tabs";
 
 export const metadata = { title: "Employee profile · HR Admin" };
 
-type Tab = { key: string; label: string; icon: LucideIcon; /** The access key (dal.ts): Identity, Bank, Salary and the HR log are hidden from the person themselves. */ access: string };
+type Tab = { key: string; label: string; icon: LucideIcon; /** The access key (dal.ts); on their own profile a person sees only SELF_SECTIONS. */ access: string };
 
 const TABS: Tab[] = [
   { key: "personal", label: "Personal", icon: User, access: "personal" },
@@ -40,7 +40,8 @@ const TABS: Tab[] = [
 
 /**
  * One person's HR profile: a header and up to 17 tabs. Intern and Consultant show for that employment type only, Exit once the status is
- * Exited; the person themselves sees their own profile without Identity, Bank, Salary and HR Administration. HR Admin edits each tab in place.
+ * Exited. HR Admin edits each tab in place; the Super / Support Admin see them all, read only. A person on their own profile sees four tabs:
+ * Personal (which they fill in themselves, with a completion banner until it is done), Employment, Attendance and Leave (read only).
  */
 export default async function EmployeeProfilePage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const { id } = await params;
@@ -52,7 +53,7 @@ export default async function EmployeeProfilePage({ params, searchParams }: { pa
   if (!head) notFound();
 
   const tabs = TABS.filter((t) =>
-    (!self || !PRIVATE_FROM_SELF.includes(t.access)) &&
+    (!self || SELF_SECTIONS.includes(t.access)) &&
     (t.key !== "intern" || head.type === "intern") &&
     (t.key !== "consultant" || head.type === "consultant") &&
     (t.key !== "exit" || head.status === "exited"));
@@ -61,7 +62,8 @@ export default async function EmployeeProfilePage({ params, searchParams }: { pa
   const month = isMonth(one("month")) && one("month")! <= today.slice(0, 7) ? one("month")! : today.slice(0, 7);
   const yearParam = Number(one("year"));
   const year = Number.isInteger(yearParam) && yearParam >= 2000 && yearParam <= Number(today.slice(0, 4)) ? yearParam : Number(today.slice(0, 4));
-  const c: TabCtx = { id, viewer, self, l, month, year };
+  const c: TabCtx = { id, viewer, self, l, month, year, edit: one("edit") === "1" };
+  const completion = self ? profileCompletion(await readSection(id, "personal")) : null;
 
   let body: React.ReactNode;
   switch (tab.key) {
@@ -94,7 +96,19 @@ export default async function EmployeeProfilePage({ params, searchParams }: { pa
         </div>
         {viewer.canEdit && <PhotoButton employeeId={id} hasPhoto={!!head.avatarUrl} />}
       </header>
-      {self && <p className="text-xs text-subtle">This is your own HR profile, as HR keeps it. To correct something, ask the HR Admin.</p>}
+      {completion && completion.percent < 100 && (
+        <div className="flex flex-col gap-3 rounded-[12px] border border-blue-tint-line bg-blue-tint p-4 sm:flex-row sm:items-center">
+          <div className="min-w-0 flex-1">
+            <p className="text-sm font-bold text-ink">Complete your profile — HR needs your personal details. {completion.percent}% complete.</p>
+            <div className="mt-2 h-2 overflow-hidden rounded-full bg-white" role="progressbar" aria-valuenow={completion.percent} aria-valuemin={0} aria-valuemax={100} aria-label="Profile completion">
+              <div className="h-full rounded-full bg-primary" style={{ width: `${completion.percent}%` }} />
+            </div>
+            <p className="mt-1.5 text-xs text-muted">Still missing: {completion.missing.join(", ")}</p>
+          </div>
+          <Link href={`/hr-admin/employees/${id}?tab=personal&edit=1`} className="btn btn-primary btn-sm shrink-0">Fill now</Link>
+        </div>
+      )}
+      {self && <p className="text-xs text-subtle">Your own HR profile. You can fill in your personal details; employment details are kept by HR (ask the HR Admin to change them).</p>}
       <nav aria-label="Profile sections" className="-mx-1 overflow-x-auto pb-1">
         <ul className="flex min-w-max gap-1 px-1">
           {tabs.map((t) => {
@@ -114,7 +128,7 @@ export default async function EmployeeProfilePage({ params, searchParams }: { pa
           })}
         </ul>
       </nav>
-      <div key={`${tab.key}-${month}-${year}`}>{body}</div>
+      <div key={`${tab.key}-${month}-${year}-${c.edit ? "edit" : "view"}`}>{body}</div>
     </div>
   );
 }
