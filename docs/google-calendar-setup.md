@@ -10,13 +10,17 @@ cancelling the interview deletes it. What else happens depends on one choice, ma
 |---|---|---|
 | Event on the MCCIA calendar | yes | yes |
 | Interviewer, candidate and HR as guests, Google's invitation emails | no | yes |
-| "Google Meet (auto-generated)" meeting type | no | yes |
+| "Google Meet (auto-generated)" meeting type | offered (see below) | yes |
 | Our own interview emails (Join / Add to Calendar buttons, `interview.ics`) | yes | yes |
 
-Google does not let a service account invite guests or create Meet links on its own. That needs step 6, which only a **Google
-Workspace** admin can do (it is not possible with a personal Gmail account). Without step 6, HR uses "Other link" (Zoom, Teams, or a Meet
-link made at meet.google.com/new) or "In person". Everyone still gets our emails with the calendar file, which adds the interview to
-Google Calendar, Outlook or Apple Calendar.
+Google does not let a service account invite guests on its own. That needs step 6, which only a **Google Workspace** admin can do (it
+is not possible with a personal Gmail account). Everyone still gets our emails, with the Join button and the calendar file, which adds
+the interview to Google Calendar, Outlook or Apple Calendar.
+
+"Google Meet (auto-generated)" is offered as soon as steps 1 to 5 are done: the App Hub asks Google for a Meet link on the event, saves
+it with the interview and puts it in the emails. Google often refuses Meet links to a service account acting as itself; then the
+schedule form says so, nothing is saved, and HR picks "Other link" (a link from meet.google.com/new) or "In person". Step 6 makes Meet
+links reliable.
 
 Without any of this, Recruitment works as before: HR pastes a meeting link or gives a location, and the emails carry the calendar file.
 
@@ -65,7 +69,7 @@ Then **Redeploy**. Scheduled interviews now appear on that calendar.
 
 ## 6. (Optional, Google Workspace only) Guests, invitations and Google Meet
 
-This lets the service account act as one MCCIA user (for example `aistudio@mcciapune.com`), so its events can have guests and Meet links.
+This lets the service account act as one MCCIA user (for example `aistudio@mcciapune.com`), so its events can have guests and Meet links are reliable.
 A **Google Workspace super admin** does it once:
 
 1. In Google Cloud, open the service account → **Details** → copy the **Unique ID** (a long number; also the `client_id` in the JSON file).
@@ -75,7 +79,7 @@ A **Google Workspace super admin** does it once:
    - **Authorise**.
 3. In Vercel add `GOOGLE_CALENDAR_IMPERSONATE` = the MCCIA user to act as (e.g. `aistudio@mcciapune.com`). That user must be able to edit
    the calendar in `GOOGLE_CALENDAR_ID`. Its own calendar also works: then `GOOGLE_CALENDAR_ID` can be that user's email or `primary`.
-4. **Redeploy**. "Google Meet (auto-generated)" is now the first meeting type in **Schedule interview**. Invitations come from that user.
+4. **Redeploy**. Guests now get Google's invitations, from that user.
 
 ---
 
@@ -92,6 +96,8 @@ search `[recruitment] Google`.
   must be on (step 2).
 - **"Google refused to let the service account act as GOOGLE_CALENDAR_IMPERSONATE"**: step 6.2 was not done, used another Client ID, or
   a different scope.
+- **"Google would not create a Meet link on this calendar for the service account"**: Google refuses Meet to a service account acting
+  as itself on this calendar. Use "Other link" with a link from meet.google.com/new, or set up step 6.
 - **"Google does not let the service account invite guests"**: step 6 is missing; schedule with "Other link" or "In person", or set it up.
 
 To switch the integration off, delete the `GOOGLE_*` variables and redeploy. Interviews already scheduled keep their links.

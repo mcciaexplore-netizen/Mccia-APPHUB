@@ -1,5 +1,4 @@
 import "server-only";
-import { randomUUID } from "node:crypto";
 import { calendar, type calendar_v3 } from "@googleapis/calendar";
 import { JWT } from "google-auth-library";
 
@@ -13,8 +12,9 @@ import { JWT } from "google-auth-library";
  *   GOOGLE_CALENDAR_ID                   the calendar the events go on, shared with the service account ("Make changes to events").
  *                                        A service account has no calendar of its own worth using, so set this.
  *   GOOGLE_CALENDAR_IMPERSONATE          optional: a Google Workspace user the service account acts as (needs domain-wide delegation, set up
- *                                        by the Workspace admin). Only then may events have guests (Google emails them its invitation)
- *                                        and a Google Meet link: Google refuses both to a service account acting as itself.
+ *                                        by the Workspace admin). Only then do events get guests (Google emails them its invitation):
+ *                                        Google refuses guests to a service account acting as itself. Google Meet links are asked for
+ *                                        either way; if Google refuses one, HR is told and nothing is saved.
  *
  * Without the first two the module works as before: HR pastes a meeting link, and our emails carry a calendar file (ics.ts) instead.
  */
@@ -22,8 +22,10 @@ import { JWT } from "google-auth-library";
 const env = (k: string) => (process.env[k] ?? "").trim();
 const privateKey = () => env("GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY").replace(/\\n/g, "\n");
 export const googleCalendarConfigured = () => !!(env("GOOGLE_SERVICE_ACCOUNT_EMAIL") && privateKey());
-/** Guests and Google Meet links: only when acting as a Workspace user (domain-wide delegation). */
-export const googleCanInvite = () => googleCalendarConfigured() && !!env("GOOGLE_CALENDAR_IMPERSONATE");
+/** Google Meet links: asked for whenever the service account is configured. */
+export const googleCanInvite = () => googleCalendarConfigured();
+/** Guests (and Google's invitation emails): only when acting as a Workspace user (domain-wide delegation). */
+export const googleInvitesGuests = () => googleCalendarConfigured() && !!env("GOOGLE_CALENDAR_IMPERSONATE");
 const calendarId = () => env("GOOGLE_CALENDAR_ID") || "primary";
 
 export class GoogleCalendarError extends Error {}
@@ -61,7 +63,9 @@ function explain(e: unknown, what: string): GoogleCalendarError {
       ? "Google does not let the service account invite guests. Set GOOGLE_CALENDAR_IMPERSONATE (domain-wide delegation), or schedule without Google Meet."
       : "The service account may not change that calendar: share it with the service account (\"Make changes to events\"), and make sure the Calendar API is on.");
   }
-  if (status === 400 && /conference/i.test(detail)) return new GoogleCalendarError("Google could not create a Meet link for this calendar. Choose \"Other link\".");
+  if (status === 400 && /conference/i.test(detail)) {
+    return new GoogleCalendarError("Google would not create a Meet link on this calendar for the service account. Choose \"Other link\" (a link from meet.google.com/new) or \"In person\".");
+  }
   if (!status) return new GoogleCalendarError("Google Calendar could not be reached. Try again, or choose another meeting type.");
   return new GoogleCalendarError(`Google Calendar refused the event (${status}).`);
 }
@@ -75,14 +79,14 @@ const meetOf = (e: GEvent | null) => e?.hangoutLink ?? e?.conferenceData?.entryP
 
 /**
  * Creates the interview's event, and its Meet link when `meet`. Guests (and Google's invitation emails) only when acting as a Workspace
- * user (googleCanInvite); our own emails reach everyone either way. A Meet link Google is still making is asked for again once.
+ * user (googleInvitesGuests); our own emails, with the Meet link, reach everyone either way. A Meet link Google is still making is asked
+ * for again once; if none comes, the event is deleted and HR is told, so no interview is saved without a link to join.
  */
 export async function createInterviewEvent(e: {
   summary: string; description: string; start: Date; durationMinutes: number; location: string | null; guests: string[]; meet: boolean;
 }): Promise<{ id: string; htmlLink: string | null; iCalUID: string | null; meetLink: string | null }> {
-  if (e.meet && !googleCanInvite()) throw new GoogleCalendarError("Google Meet links need the service account to act as a Workspace user (GOOGLE_CALENDAR_IMPERSONATE). Choose \"Other link\".");
   const end = new Date(e.start.getTime() + e.durationMinutes * 60_000);
-  const invite = googleCanInvite();
+  const invite = googleInvitesGuests();
   let created: GEvent;
   try {
     const res = await client().events.insert({
@@ -97,7 +101,7 @@ export async function createInterviewEvent(e: {
         ...(e.location ? { location: e.location } : {}),
         ...(invite ? { attendees: [...new Set(e.guests.filter(Boolean).map((g) => g.toLowerCase()))].map((email) => ({ email })) } : {}),
         reminders: { useDefault: false, overrides: [{ method: "email", minutes: 24 * 60 }, { method: "popup", minutes: 30 }] },
-        ...(e.meet ? { conferenceData: { createRequest: { requestId: randomUUID(), conferenceSolutionKey: { type: "hangoutsMeet" } } } } : {}),
+        ...(e.meet ? { conferenceData: { createRequest: { requestId: `mccia-${Date.now()}-${Math.random().toString(36).slice(2)}`, conferenceSolutionKey: { type: "hangoutsMeet" } } } } : {}),
       },
     });
     created = res.data as GEvent;
@@ -113,7 +117,11 @@ export async function createInterviewEvent(e: {
     } catch {
       // the event exists; the link can be seen on it later
     }
-    if (!meetLink) console.warn("[recruitment] Google Calendar made the event but no Meet link yet");
+    if (!meetLink) {
+      console.warn("[recruitment] Google Calendar made the event but no Meet link; deleting it");
+      await client().events.delete({ calendarId: calendarId(), eventId: created.id, sendUpdates: "none" }).catch(() => {});
+      throw new GoogleCalendarError("Google made the event but no Meet link. Try again, or choose \"Other link\" (a link from meet.google.com/new).");
+    }
   }
   return { id: created.id, htmlLink: created.htmlLink ?? null, iCalUID: created.iCalUID ?? null, meetLink };
 }
@@ -121,7 +129,7 @@ export async function createInterviewEvent(e: {
 /** Deletes an interview's event (guests are told when acting as a Workspace user). An event already gone is fine. */
 export async function deleteInterviewEvent(id: string): Promise<void> {
   try {
-    await client().events.delete({ calendarId: calendarId(), eventId: id, sendUpdates: googleCanInvite() ? "all" : "none" });
+    await client().events.delete({ calendarId: calendarId(), eventId: id, sendUpdates: googleInvitesGuests() ? "all" : "none" });
   } catch (err) {
     const status = Number((err as { response?: { status?: number }; code?: number }).response?.status ?? (err as { code?: number }).code);
     if (status === 404 || status === 410) return;
