@@ -6,7 +6,7 @@ import { RecError } from "./dal";
 import { randomBytes } from "node:crypto";
 import { activePerson, peopleByIds, senderAddress, siteUrl, type Person } from "./host-adapter";
 import { buildIcs, eventDescription, eventTitle, type IcsInterview } from "./ics";
-import { createInterviewEvent, deleteInterviewEvent, googleCalendarConfigured, googleCanInvite, googleInvitesGuests, GoogleCalendarError } from "./google-calendar";
+import { createInterviewEvent, deleteInterviewEvent, googleCalendarConfigured, googleCanInvite, GoogleCalendarError } from "./google-calendar";
 import { interviewCancelled, interviewScheduled } from "./notify";
 import type { RecInterviewStatus, RecOutcome, RecStage } from "./rec.manifest";
 import { getCandidate } from "./candidates";
@@ -109,7 +109,7 @@ export async function scheduleInterview(v: { candidateId: string; roundNumber: n
       g = await createInterviewEvent({
         summary: eventTitle(shape),
         description: eventDescription({ ...shape, id: "", sequence: 0, start: at, interviewer, organizerEmail: null }).replace("Scheduled by MCCIA HR via AppHub", "Scheduled via MCCIA AppHub"),
-        start: at, durationMinutes: v.durationMinutes, location: location ?? pasted, guests: [interviewer.email, c.email, actor.email ?? ""], meet: v.meetingType === "google_meet",
+        start: at, durationMinutes: v.durationMinutes, location: location ?? pasted, meet: v.meetingType === "google_meet",
       });
     } catch (e) {
       if (e instanceof GoogleCalendarError) throw new RecError(e.message);
@@ -128,9 +128,9 @@ export async function scheduleInterview(v: { candidateId: string; roundNumber: n
     await interviewScheduled({ id: c.id, name: c.name, email: c.email, jobId: c.jobId, departmentId: c.departmentId }, { title: c.jobTitle, department: c.department },
       { id: iv.id, roundName: iv.roundName, roundNumber: iv.roundNumber, roundTotal: iv.jobRounds, scheduledAt: iv.scheduledAt, durationMinutes: iv.durationMinutes,
         meetingType: iv.meetingType, location: iv.location, joinLink: iv.joinLink, ics: interviewCalendar(iv, interviewer),
-        // The Google event's page only when its guests were invited (others could not open it); else our calendar file.
-        calendarUrl: (iv.googleEventId && googleInvitesGuests() ? iv.googleEventLink : null) ?? (iv.calendarToken ? calendarUrl(iv.calendarToken) : null),
-        googleInvited: !!iv.googleEventId && googleInvitesGuests() },
+        // Our calendar file: the Google event has no guests, so only the connected account could open its page.
+        calendarUrl: iv.calendarToken ? calendarUrl(iv.calendarToken) : null,
+        googleInvited: false },
       interviewer, actor.email && actor.email.toLowerCase() !== interviewer.email.toLowerCase() ? { email: actor.email, name: actor.name } : null);
   }
   return r.id;

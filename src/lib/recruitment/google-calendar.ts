@@ -1,45 +1,35 @@
 import "server-only";
 import { calendar, type calendar_v3 } from "@googleapis/calendar";
-import { JWT } from "google-auth-library";
+import { OAuth2Client } from "google-auth-library";
 
 /**
- * Google Calendar, for interviews, signed in as a Google Cloud service account (it does not expire, unlike a person's sign-in). When it is
- * connected, scheduling an interview creates an event on the MCCIA calendar; cancelling deletes it. Set up once
- * (docs/google-calendar-setup.md):
+ * Google Calendar, for interviews, signed in as the Google account whose calendar holds them (OAuth, with a refresh token made once; the
+ * library renews the short-lived access tokens itself). When it is connected, scheduling an interview creates an event on that calendar,
+ * with a Google Meet link for a "Google Meet" interview; cancelling deletes it. Set up once (docs/google-calendar-setup.md):
  *
- *   GOOGLE_SERVICE_ACCOUNT_EMAIL         the service account's email (...@....iam.gserviceaccount.com)
- *   GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY   its private key (the "private_key" of its JSON key file; "\n" in it are turned into line breaks)
- *   GOOGLE_CALENDAR_ID                   the calendar the events go on, shared with the service account ("Make changes to events").
- *                                        A service account has no calendar of its own worth using, so set this.
- *   GOOGLE_CALENDAR_IMPERSONATE          optional: a Google Workspace user the service account acts as (needs domain-wide delegation, set up
- *                                        by the Workspace admin). Only then do events get guests (Google emails them its invitation):
- *                                        Google refuses guests to a service account acting as itself. Google Meet links are asked for
- *                                        either way; if Google refuses one, HR is told and nothing is saved.
+ *   GOOGLE_OAUTH_CLIENT_ID       the OAuth client's ID (Google Cloud → Credentials)
+ *   GOOGLE_OAUTH_CLIENT_SECRET   its secret
+ *   GOOGLE_OAUTH_REFRESH_TOKEN   the refresh token of the Google account (OAuth Playground)
+ *   GOOGLE_CALENDAR_ID           optional: the calendar the events go on (default: that account's own calendar, "primary")
  *
- * Without the first two the module works as before: HR pastes a meeting link, and our emails carry a calendar file (ics.ts) instead.
+ * Events have no guests: our own emails carry the Meet link and a calendar file to everyone. Without the first three the module works as
+ * before: HR pastes a meeting link, and our emails carry a calendar file (ics.ts) instead.
  */
 
 const env = (k: string) => (process.env[k] ?? "").trim();
-const privateKey = () => env("GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY").replace(/\\n/g, "\n");
-export const googleCalendarConfigured = () => !!(env("GOOGLE_SERVICE_ACCOUNT_EMAIL") && privateKey());
-/** Google Meet links: asked for whenever the service account is configured. */
+export const googleCalendarConfigured = () => !!(env("GOOGLE_OAUTH_CLIENT_ID") && env("GOOGLE_OAUTH_CLIENT_SECRET") && env("GOOGLE_OAUTH_REFRESH_TOKEN"));
+/** Google Meet links: whenever Google Calendar is connected. */
 export const googleCanInvite = () => googleCalendarConfigured();
-/** Guests (and Google's invitation emails): only when acting as a Workspace user (domain-wide delegation). */
-export const googleInvitesGuests = () => googleCalendarConfigured() && !!env("GOOGLE_CALENDAR_IMPERSONATE");
 const calendarId = () => env("GOOGLE_CALENDAR_ID") || "primary";
 
 export class GoogleCalendarError extends Error {}
 
-/** The Calendar API client, signed in with the service account's key (the library fetches and renews its tokens itself). */
+/** The Calendar API client, signed in with the account's refresh token. */
 const cached = globalThis as unknown as { __recGoogleCalendar?: calendar_v3.Calendar };
 function client(): calendar_v3.Calendar {
   if (!cached.__recGoogleCalendar) {
-    const auth = new JWT({
-      email: env("GOOGLE_SERVICE_ACCOUNT_EMAIL"),
-      key: privateKey(),
-      scopes: ["https://www.googleapis.com/auth/calendar"],
-      ...(env("GOOGLE_CALENDAR_IMPERSONATE") ? { subject: env("GOOGLE_CALENDAR_IMPERSONATE") } : {}),
-    });
+    const auth = new OAuth2Client(env("GOOGLE_OAUTH_CLIENT_ID"), env("GOOGLE_OAUTH_CLIENT_SECRET"));
+    auth.setCredentials({ refresh_token: env("GOOGLE_OAUTH_REFRESH_TOKEN") });
     cached.__recGoogleCalendar = calendar({ version: "v3", auth });
   }
   return cached.__recGoogleCalendar;
@@ -52,19 +42,16 @@ function explain(e: unknown, what: string): GoogleCalendarError {
   const data = err.response?.data;
   const detail = typeof data?.error === "string" ? `${data.error} ${data.error_description ?? ""}` : (data?.error?.message ?? err.message ?? "");
   console.error(`[recruitment] Google Calendar ${what} failed: ${status || "network"} ${detail}`.trim());
-  if (/invalid_grant|invalid_client|unauthorized_client|DECODER|PEM|private key/i.test(detail)) {
-    return new GoogleCalendarError(/unauthorized_client/i.test(detail)
-      ? "Google refused to let the service account act as GOOGLE_CALENDAR_IMPERSONATE (domain-wide delegation is not set up for it)."
-      : "Google refused the service account's sign-in. Check GOOGLE_SERVICE_ACCOUNT_EMAIL and GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY.");
+  if (/invalid_grant/i.test(detail)) {
+    return new GoogleCalendarError("Google Calendar's sign-in has expired or was revoked: make a new GOOGLE_OAUTH_REFRESH_TOKEN (docs/google-calendar-setup.md, step 4).");
   }
-  if (status === 404) return new GoogleCalendarError(`The Google calendar "${calendarId()}" was not found, or it is not shared with the service account (GOOGLE_CALENDAR_ID).`);
-  if (status === 403) {
-    return new GoogleCalendarError(/attendee|Domain-Wide/i.test(detail)
-      ? "Google does not let the service account invite guests. Set GOOGLE_CALENDAR_IMPERSONATE (domain-wide delegation), or schedule without Google Meet."
-      : "The service account may not change that calendar: share it with the service account (\"Make changes to events\"), and make sure the Calendar API is on.");
+  if (/invalid_client|unauthorized_client/i.test(detail)) {
+    return new GoogleCalendarError("Google refused the App Hub's sign-in. Check GOOGLE_OAUTH_CLIENT_ID and GOOGLE_OAUTH_CLIENT_SECRET, and that the refresh token was made with them.");
   }
+  if (status === 404) return new GoogleCalendarError(`The Google calendar "${calendarId()}" was not found, or the connected account cannot edit it (GOOGLE_CALENDAR_ID).`);
+  if (status === 403) return new GoogleCalendarError("Google Calendar refused the change: make sure the Calendar API is on and the refresh token was given the calendar scope.");
   if (status === 400 && /conference/i.test(detail)) {
-    return new GoogleCalendarError("Google would not create a Meet link on this calendar for the service account. Choose \"Other link\" (a link from meet.google.com/new) or \"In person\".");
+    return new GoogleCalendarError("Google would not create a Meet link on this calendar. Choose \"Other link\" (a link from meet.google.com/new) or \"In person\".");
   }
   if (!status) return new GoogleCalendarError("Google Calendar could not be reached. Try again, or choose another meeting type.");
   return new GoogleCalendarError(`Google Calendar refused the event (${status}).`);
@@ -78,28 +65,25 @@ type GEvent = {
 const meetOf = (e: GEvent | null) => e?.hangoutLink ?? e?.conferenceData?.entryPoints?.find((p) => p.entryPointType === "video")?.uri ?? null;
 
 /**
- * Creates the interview's event, and its Meet link when `meet`. Guests (and Google's invitation emails) only when acting as a Workspace
- * user (googleInvitesGuests); our own emails, with the Meet link, reach everyone either way. A Meet link Google is still making is asked
- * for again once; if none comes, the event is deleted and HR is told, so no interview is saved without a link to join.
+ * Creates the interview's event, and its Meet link when `meet`. No guests: our own emails, with the Meet link, reach everyone. A Meet
+ * link Google is still making is asked for again once; if none comes, the event is deleted and HR is told, so no interview is saved without a link to join.
  */
 export async function createInterviewEvent(e: {
-  summary: string; description: string; start: Date; durationMinutes: number; location: string | null; guests: string[]; meet: boolean;
+  summary: string; description: string; start: Date; durationMinutes: number; location: string | null; meet: boolean;
 }): Promise<{ id: string; htmlLink: string | null; iCalUID: string | null; meetLink: string | null }> {
   const end = new Date(e.start.getTime() + e.durationMinutes * 60_000);
-  const invite = googleInvitesGuests();
   let created: GEvent;
   try {
     const res = await client().events.insert({
       calendarId: calendarId(),
       conferenceDataVersion: e.meet ? 1 : 0,
-      sendUpdates: invite ? "all" : "none",
+      sendUpdates: "none",
       requestBody: {
         summary: e.summary,
         description: e.description,
         start: { dateTime: e.start.toISOString(), timeZone: "Asia/Kolkata" },
         end: { dateTime: end.toISOString(), timeZone: "Asia/Kolkata" },
         ...(e.location ? { location: e.location } : {}),
-        ...(invite ? { attendees: [...new Set(e.guests.filter(Boolean).map((g) => g.toLowerCase()))].map((email) => ({ email })) } : {}),
         reminders: { useDefault: false, overrides: [{ method: "email", minutes: 24 * 60 }, { method: "popup", minutes: 30 }] },
         ...(e.meet ? { conferenceData: { createRequest: { requestId: `mccia-${Date.now()}-${Math.random().toString(36).slice(2)}`, conferenceSolutionKey: { type: "hangoutsMeet" } } } } : {}),
       },
@@ -126,10 +110,10 @@ export async function createInterviewEvent(e: {
   return { id: created.id, htmlLink: created.htmlLink ?? null, iCalUID: created.iCalUID ?? null, meetLink };
 }
 
-/** Deletes an interview's event (guests are told when acting as a Workspace user). An event already gone is fine. */
+/** Deletes an interview's event. An event already gone is fine. */
 export async function deleteInterviewEvent(id: string): Promise<void> {
   try {
-    await client().events.delete({ calendarId: calendarId(), eventId: id, sendUpdates: googleInvitesGuests() ? "all" : "none" });
+    await client().events.delete({ calendarId: calendarId(), eventId: id, sendUpdates: "none" });
   } catch (err) {
     const status = Number((err as { response?: { status?: number }; code?: number }).response?.status ?? (err as { code?: number }).code);
     if (status === 404 || status === 410) return;
