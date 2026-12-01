@@ -2,14 +2,14 @@ import "server-only";
 import { formatIST } from "@/lib/format";
 import { sql } from "drizzle-orm";
 import { db, rowsOf } from "./db";
-import { hrAdmins, notify, recReplyTo, recruitersFor, sendMail, siteUrl } from "./host-adapter";
+import { hrAdmins, notify, recruitersFor, senderAddress, sendMail, siteUrl } from "./host-adapter";
 import { fill, getEmailTemplates, type EmailKey } from "./settings";
 import { logActivity } from "./activity";
 
 /**
  * What Recruitment tells people: the hub's bell and email for staff (department managers, HR, interviewers), and the editable templates
  * (Recruitment → Settings → Email Templates) for candidates, who have no account. Every email goes out in MCCIA's layout with a plain-text
- * version, from REC_MAIL_FROM (or SMTP_FROM) with replies to hr@mcciapune.com. None of this can fail the action that caused it.
+ * version, from SMTP_FROM (the Zoho mailbox), and replies go back to it. None of this can fail the action that caused it.
  *
  * Candidates hear when: they apply, are shortlisted, have an interview scheduled, are selected (moved to Hired), are sent an offer, or are
  * rejected. Staff hear of a new application at once by bell, and by email once the AI has screened it (so the email has the score).
@@ -29,7 +29,8 @@ export const referenceOf = (candidateId: string) => `REC-${candidateId.slice(0, 
 export async function emailCandidate(c: Cand, key: EmailKey, values: Record<string, string | null | undefined>, button?: { label: string; url: string } | null): Promise<void> {
   try {
     const t = (await getEmailTemplates())[key];
-    const all = { candidate: c.name, reply_to: recReplyTo(), reference: referenceOf(c.id), ...values };
+    // {reply_to}: kept for templates saved with it; it is the sending mailbox itself.
+    const all = { candidate: c.name, reply_to: senderAddress(), reference: referenceOf(c.id), ...values };
     const subject = fill(t.subject, all);
     const result = await sendMail(c.email, subject, fill(t.body, all), { button });
     await logActivity({ candidateId: c.id, jobId: c.jobId, departmentId: c.departmentId, kind: "email",

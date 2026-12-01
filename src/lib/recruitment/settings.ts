@@ -80,7 +80,7 @@ Interview details:
 
 Please be available 5 minutes before the scheduled time.
 
-If you need to reschedule, please contact us at {reply_to}
+If you need to reschedule, please reply to this email.
 
 ${SIGN}`,
   },

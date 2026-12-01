@@ -120,7 +120,7 @@ function Emails({ initial }: { initial: Email[] }) {
   return (
     <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); act(() => saveEmailTemplatesAction(Object.fromEntries(list.map((x) => [x.key, { subject: x.subject, body: x.body }])))); }}>
       <p className="text-sm text-muted">
-        The emails candidates get, sent in MCCIA&apos;s layout with the logo; replies go to HR. Placeholders: {"{candidate} {job} {department} {date} {reference} {round} {round_number} {round_total} {time} {duration} {interviewer} {location} {link} {salary} {joining} {expires} {reply_to}"}.
+        The emails candidates get, sent in MCCIA&apos;s layout with the logo from the hub&apos;s mailbox (SMTP_FROM); candidates&apos; replies go back to it. Placeholders: {"{candidate} {job} {department} {date} {reference} {round} {round_number} {round_total} {time} {duration} {interviewer} {location} {link} {salary} {joining} {expires} {reply_to} (the sending mailbox)"}.
         A line with a placeholder that has nothing to fill is left out. Lines starting with &quot;• &quot; become a list; a line with just [[button]] becomes the offer button.
       </p>
       {list.map((x) => (
