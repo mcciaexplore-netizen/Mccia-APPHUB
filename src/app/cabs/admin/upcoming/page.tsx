@@ -10,7 +10,7 @@ export const metadata = { title: "Upcoming Rides · Cabs Admin · MCCIA App Hub"
 
 /**
  * Upcoming Rides: assigned rides, one line each (name, when, where, return, driver, status); press the name for the full details, with the car and where the
- * rider's OTP stands. Read-only: no drop-down and no buttons (All Trips changes a ride). They start when the driver enters the OTP. Between two days if asked (From / To, in the address). Rides still to come are first,
+ * rider's OTP stands. The one button is a red Cancel (with a reason the rider is told); All Trips changes a ride's driver or vehicle. They start when the driver enters the OTP. Between two days if asked (From / To, in the address). Rides still to come are first,
  * soonest at the top; a ride whose pickup time has passed without being started is "expired": grey, last (lib/cabs/ride-order.ts). The toggle turns
  * the dates round.
  */
@@ -32,7 +32,7 @@ export default async function UpcomingPage({ searchParams }: { searchParams: Pro
         <p className="text-sm text-muted">
           {rides.length} assigned {rides.length === 1 ? "ride" : "rides"}{filtered ? " match" : ""}{sort === "asc" ? ", soonest first" : ", furthest ahead first"}.
           {expired > 0 && ` ${expired} ${expired === 1 ? "is" : "are"} past ${expired === 1 ? "its" : "their"} pickup time (grey, at the bottom).`}
-          {" "}Each starts when its driver enters the rider&apos;s OTP. This list is read-only: to change a driver or a vehicle, make a new OTP or reject a ride, use All Trips. Press a name for the details.
+          {" "}Each starts when its driver enters the rider&apos;s OTP. Cancel a ride here; to change a driver or a vehicle, or to make a new OTP, use All Trips. Press a name for the details.
         </p>
       </div>
       <RideDateFilter path="/cabs/admin/upcoming" from={from} to={to} sort={sort} />

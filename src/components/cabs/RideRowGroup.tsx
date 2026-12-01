@@ -31,9 +31,10 @@ function Item({ label, wide, children }: { label: string; wide?: boolean; childr
 
 /**
  * One ride in the admins' table: its line, and (while its name is pressed open) its details underneath. Three tables use it:
- *   "upcoming"  Upcoming Rides: assigned rides, read-only. The driver is plain text, the Status says Assigned or Expired, and there are no buttons.
- *   "pending"   Pending Requests: rides waiting for a driver. The Driver column is the drop-down (and, once a driver is chosen, a vehicle box); the
- *               Actions are a green Assign (assigns the pair) and a red Cancel (cancels the ride, with a reason the rider is told).
+ *   "upcoming"  Upcoming Rides: assigned rides. The driver is plain text (no drop-down), the Status says Assigned or Expired, and the one button is a red
+ *               Cancel (cancels the ride, with a reason the rider is told; the driver and the vehicle are free again).
+ *   "pending"   Pending Requests: rides waiting for a driver. A Driver drop-down and a Vehicle drop-down side by side, both there from the start (the
+ *               vehicles are not narrowed by the driver); the Actions are a green Assign (on once both are chosen) and a red Cancel.
  *   "trips"     All Trips: every ride, with its Status and the green tick / red X (below).
  *
  * The Driver column is a drop-down. On an assigned ride, choosing another driver reassigns it at once, keeping the car (the rider, the old driver and
@@ -112,7 +113,7 @@ export function RideRowGroup({ ride: r, open, onToggle, onReject, variant, cols,
     save(() => cabsApi(`/api/cabs/rides/${r.id}/reassign`, "POST", { driverId, vehicleId, ...(forced ? { force: true } : {}) }), "Ride reassigned. The rider and the drivers were told.", undo);
 
   const onDriver = async (id: string) => {
-    if (isPending) { setPickDriver(id); if (!id) setPickVehicle(""); return; }
+    if (isPending) { setPickDriver(id); if (!id && !queue) setPickVehicle(""); return; }
     if (!id || id === current) return;
     if (!r.vehicleId) { toast.error("This ride has no vehicle on record. Choose one in its details first."); return; }
     const forced = driverBusy(id);
@@ -171,11 +172,11 @@ export function RideRowGroup({ ride: r, open, onToggle, onReject, variant, cols,
               {offered.map((d) => <option key={d.id} value={d.id} disabled={driverBusy(d.id) && !force} data-busy={driverBusy(d.id) || undefined}>
                 {d.name}{d.id === current && !drivers.some((x) => x.id === d.id) ? " (not available now)" : ""}{driverBusy(d.id) ? ` (${busyText(busy.drivers[d.id], now)})` : ""}</option>)}
             </select>
-            <span className="ride-save" role="status" aria-live="polite">
+            {!queue && <span className="ride-save" role="status" aria-live="polite">
               {saving ? <Loader2 size={15} className="animate-spin text-muted" aria-label="Saving" data-saving /> : saved ? <Check size={15} className="text-brand-green-text" aria-label="Saved" data-saved /> : null}
-            </span>
+            </span>}
           </div>
-          {editable && isPending && pickDriver && (
+          {editable && isPending && pickDriver && !queue && (
             <select className="ride-select mt-1.5" data-vehicle-select aria-label={`Vehicle for ${r.requestedByName}'s ride`} value={pickVehicle} disabled={saving}
               onChange={(e) => setPickVehicle(e.target.value)}>
               {vehicleOptions("Select vehicle…", null)}
@@ -188,12 +189,27 @@ export function RideRowGroup({ ride: r, open, onToggle, onReject, variant, cols,
             </button>
           )}
         </td>}
+        {queue && (
+          <td className="ride-vehicle" data-vehicle-cell>
+            <select className="ride-select" data-vehicle-select aria-label={`Vehicle for ${r.requestedByName}'s ride`} value={pickVehicle} disabled={!editable || saving}
+              onChange={(e) => setPickVehicle(e.target.value)}>
+              {vehicleOptions("Select vehicle…", null)}
+            </select>
+          </td>
+        )}
         {trips && <td><span className="ride-status"><StatusBadge status={r.status} /></span></td>}
         {readOnly && <td data-status-cell>{r.expired ? <span className="ride-state-badge" data-expired-badge>Expired</span> : <StatusBadge status={r.status} />}</td>}
+        {readOnly && (
+          <td className="ride-actions"><div className="flex justify-end">
+            <button type="button" className="ride-btn ride-btn-cancel" disabled={saving} onClick={() => onReject(r)} data-cancel-ride
+              title="Cancel this ride, with a reason the rider is told; the driver and the vehicle are free again"><X size={14} aria-hidden /> Cancel</button>
+          </div></td>
+        )}
         {queue && (
           <td className="ride-actions"><div className="flex justify-end gap-1.5">
-            <button type="button" className="ride-btn ride-btn-assign" disabled={!ready || saving || r.expired} onClick={() => void confirm()}
-              title={r.expired ? "Its pickup time has passed" : ready ? "Assign this driver and vehicle" : "Choose a driver and a vehicle first"}>Assign</button>
+            <button type="button" className="ride-btn ride-btn-assign" disabled={!ready || saving || r.expired} onClick={() => void confirm()} data-saving={saving || undefined}
+              title={r.expired ? "Its pickup time has passed" : ready ? "Assign this driver and vehicle" : "Choose a driver and a vehicle first"}>
+              {saving ? <><Loader2 size={13} className="animate-spin" aria-hidden /> Assigning…</> : "Assign"}</button>
             <button type="button" className="ride-btn ride-btn-cancel" disabled={saving} onClick={() => onReject(r)} title="Cancel this ride, with a reason the rider is told">Cancel</button>
           </div></td>
         )}

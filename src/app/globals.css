@@ -243,6 +243,11 @@ h1 { letter-spacing: -0.03em; font-weight: 800; }
     width: 100%; min-width: 44rem; border-collapse: separate; border-spacing: 0; font-size: 0.83rem; color: var(--text-primary);
   }
   .ride-table[data-ride-table="trips"] { min-width: 50rem; }
+  /* Pending Requests has two drop-downs side by side: they are a fixed width (the list, when opened, shows the whole text), so the table fits a laptop. */
+  .ride-table[data-ride-table="pending"] { min-width: 52rem; }
+  .ride-table[data-ride-table="pending"] .ride-select { width: 8.25rem; min-width: 0; max-width: 8.25rem; }
+  .ride-table[data-ride-table="pending"] .ride-where { min-width: 8rem; max-width: 11rem; }
+  .ride-table[data-ride-table="pending"] .ride-btn { padding-inline: 0.65rem; }
   .ride-table th {
     background: var(--bg-neutral); color: var(--text-muted); text-align: left; padding: 0.55rem 0.5rem; white-space: nowrap;
     font-size: 0.68rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em;
