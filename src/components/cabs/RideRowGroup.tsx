@@ -1,0 +1,212 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+import { useEffect, useRef, useState, useTransition } from "react";
+import { Check, ChevronRight, KeyRound, Loader2, X } from "lucide-react";
+import { useToast } from "@/components/Toast";
+import { formatIST } from "@/lib/format";
+import { returnText, routeText, whenCell } from "@/lib/cabs/ride-format";
+import { cabsApi } from "./api";
+import type { DriverOption, VehicleOption } from "./AssignDialog";
+import { StatusBadge, whenText, type RideView } from "./RideCard";
+
+/** Where an assigned ride's OTP stands (never the code: only the rider sees that). Upcoming Rides knows it; All Trips does not. */
+export type OtpState = "active" | "locked" | "expired" | "none";
+/** `expired`: pending or assigned and the pickup time has passed (decided on the server, lib/cabs/ride-order.ts); shown grey, with a badge. */
+export type QueueRide = RideView & { otpState?: OtpState; otpExpiresAt?: string | null; expired?: boolean };
+
+const OTP_BADGE: Record<OtpState, [string, string]> = {
+  active: ["OTP active", "bg-green-tint text-brand-green-text"],
+  locked: ["OTP locked (3 wrong tries)", "bg-red-tint text-brand-red"],
+  expired: ["OTP expired", "ride-otp-expired"],
+  none: ["No OTP (starts without one)", "bg-alt text-muted"],
+};
+
+function Item({ label, wide, children }: { label: string; wide?: boolean; children: React.ReactNode }) {
+  return <div className={wide ? "ride-wide" : undefined}><dt>{label}</dt><dd>{children}</dd></div>;
+}
+
+type Busy = { drivers: string[]; vehicles: string[] };
+
+/**
+ * One ride in the admins' table: its line, and (while its name is pressed open) its details underneath.
+ *
+ * The Driver column is a drop-down. On an assigned ride, choosing another driver reassigns it at once, keeping the car (the rider, the old driver and
+ * the new one are told); a spinner shows while it saves, a tick when it has, and an error (with the old driver put back) when it has not. On a
+ * pending ride a car is needed as well (drivers have no car of their own, and none is picked for you), so choosing a driver brings up a car box, and
+ * the green tick confirms the pair. A ride that is expired, started or finished has its drop-down switched off. The car of an assigned ride is
+ * changed in its details. Actions: the green tick (confirm a pending ride; on an assigned one it just shows it is confirmed) and the red X (reject:
+ * the ride is cancelled, with a reason the rider is told). A driver or car with another ride around the same time can't be chosen.
+ */
+export function RideRowGroup({ ride: r, open, onToggle, onReject, trips, cols, now, drivers, vehicles }: {
+  ride: QueueRide; open: boolean; onToggle: () => void; onReject: (r: RideView) => void; trips: boolean; cols: number; now: number;
+  drivers: DriverOption[]; vehicles: VehicleOption[];
+}) {
+  const router = useRouter();
+  const toast = useToast();
+  const [, refresh] = useTransition();
+  const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const savedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (savedTimer.current) clearTimeout(savedTimer.current); }, []);
+  const [busy, setBusy] = useState<Busy>({ drivers: [], vehicles: [] });
+  const [pickDriver, setPickDriver] = useState("");
+  const [pickVehicle, setPickVehicle] = useState("");
+  // The driver just chosen on an assigned ride, shown until the refreshed list carries it (ignored once the ride's driver is no longer the one it was chosen over).
+  const [chosen, setChosen] = useState<{ over: string | null; id: string } | null>(null);
+
+  const when = whenCell(r, now);
+  const route = routeText(r);
+  const back = returnText(r, now);
+  const otp = r.otpState ? OTP_BADGE[r.otpState] : null;
+  const editable = !r.expired && (r.status === "pending" || r.status === "assigned");
+  const isPending = r.status === "pending";
+  const current = r.driverId ?? null;
+  const offered = current && !drivers.some((d) => d.id === current) ? [{ id: current, name: r.driverName ?? "Current driver" }, ...drivers] : drivers;
+  const driverBusy = (id: string) => busy.drivers.includes(id) && id !== current;
+  const vehicleBusy = (id: string) => busy.vehicles.includes(id) && id !== r.vehicleId;
+  const shownDriver = isPending ? pickDriver : chosen && chosen.over === current ? chosen.id : (current ?? "");
+  const canNewOtp = !r.expired && r.status === "assigned" && (trips ? r.hasOtp : r.otpState === "locked" || r.otpState === "expired");
+
+  /** Who is busy around this ride's time, asked for when a drop-down is opened (the server still refuses a busy one). */
+  const loadBusy = () => {
+    if (!editable) return;
+    fetch(`/api/cabs/rides/${r.id}/conflicts`, { cache: "no-store" }).then((res) => (res.ok ? res.json() : null)).then((d) => {
+      if (d) setBusy({ drivers: d.drivers ?? [], vehicles: d.vehicles ?? [] });
+    }).catch(() => { /* the server still refuses a busy one */ });
+  };
+
+  /** One save: a spinner while it runs, then a tick for a moment; an error is a message, and `undo` puts the screen back as it was. */
+  const save = async (fn: () => Promise<unknown>, done: string, undo: () => void) => {
+    setSaving(true); setSaved(false);
+    try {
+      await fn();
+      toast.success(done);
+      setSaved(true);
+      if (savedTimer.current) clearTimeout(savedTimer.current);
+      savedTimer.current = setTimeout(() => setSaved(false), 1800);
+      refresh(() => router.refresh());
+    } catch (e) {
+      toast.error((e as Error).message);
+      undo();
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const reassign = (driverId: string, vehicleId: string, undo: () => void) =>
+    save(() => cabsApi(`/api/cabs/rides/${r.id}/reassign`, "POST", { driverId, vehicleId }), "Ride reassigned. The rider and the drivers were told.", undo);
+
+  const onDriver = (id: string) => {
+    if (isPending) { setPickDriver(id); if (!id) setPickVehicle(""); return; }
+    if (!id || id === current) return;
+    if (!r.vehicleId) { toast.error("This ride has no vehicle on record. Choose one in its details first."); return; }
+    setChosen({ over: current, id });
+    void reassign(id, r.vehicleId, () => setChosen(null));
+  };
+  const onVehicleInDetails = (id: string) => { if (id && current && id !== r.vehicleId) void reassign(current, id, () => {}); };
+  const confirm = () => void save(() => cabsApi(`/api/cabs/rides/${r.id}/assign`, "POST", { driverId: pickDriver, vehicleId: pickVehicle }), "Ride assigned", () => {});
+
+  const vehicleOptions = (placeholder: string, currentId: string | null) => (
+    <>
+      <option value="" disabled={!!currentId}>{placeholder}</option>
+      {vehicles.map((v) => {
+        const small = v.capacity < r.passengers;
+        const off = small || vehicleBusy(v.id);
+        return <option key={v.id} value={v.id} disabled={off}>
+          {v.numberPlate} · {v.model} ({v.capacity} {v.capacity === 1 ? "seat" : "seats"}){vehicleBusy(v.id) ? ": In use at this time" : small ? ": Too small" : ""}</option>;
+      })}
+    </>
+  );
+  const ready = isPending && !!pickDriver && !!pickVehicle;
+
+  return (
+    <tbody className="ride-group" data-open={open ? "true" : undefined}>
+      <tr className={r.expired ? "ride-row ride-expired" : "ride-row"} data-ride={r.id} data-expired={r.expired ? "true" : undefined}>
+        <td className="ride-sticky">
+          <button type="button" className="ride-name" aria-expanded={open} aria-controls={`ride-detail-${r.id}`} title="Show the ride's details" onClick={onToggle}>
+            <ChevronRight size={14} className="ride-chevron shrink-0" aria-hidden /><span className="truncate">{r.requestedByName}</span>
+          </button>
+        </td>
+        <td className="whitespace-nowrap"><span className="ride-when">{when.main}</span>{when.sub && <span className="block text-xs text-muted">{when.sub}</span>}{r.expired && <span className="ride-expired-badge" data-expired-badge>Expired</span>}</td>
+        <td className="ride-where" title={route.full}>{route.short}</td>
+        <td className="whitespace-nowrap">{back ?? <span className="text-muted">—</span>}</td>
+        <td className="ride-driver" data-driver-cell>
+          <div className="flex items-center gap-1.5">
+            <select className="ride-select" data-driver-select aria-label={`Driver for ${r.requestedByName}'s ride`} value={shownDriver} disabled={!editable || saving}
+              onFocus={loadBusy} onPointerDown={loadBusy} onChange={(e) => onDriver(e.target.value)}>
+              <option value="" disabled={!isPending}>{editable || isPending ? "Select driver…" : "Not assigned"}</option>
+              {offered.map((d) => <option key={d.id} value={d.id} disabled={driverBusy(d.id)}>
+                {d.name}{d.id === current && !drivers.some((x) => x.id === d.id) ? " (not available now)" : ""}{driverBusy(d.id) ? ": Busy at this time" : ""}</option>)}
+            </select>
+            <span className="ride-save" role="status" aria-live="polite">
+              {saving ? <Loader2 size={15} className="animate-spin text-muted" aria-label="Saving" data-saving /> : saved ? <Check size={15} className="text-brand-green-text" aria-label="Saved" data-saved /> : null}
+            </span>
+          </div>
+          {editable && isPending && pickDriver && (
+            <select className="ride-select mt-1.5" data-vehicle-select aria-label={`Vehicle for ${r.requestedByName}'s ride`} value={pickVehicle} disabled={saving}
+              onFocus={loadBusy} onPointerDown={loadBusy} onChange={(e) => setPickVehicle(e.target.value)}>
+              {vehicleOptions("Select vehicle…", null)}
+            </select>
+          )}
+        </td>
+        {trips && <td><span className="ride-status"><StatusBadge status={r.status} /></span></td>}
+        <td className="ride-actions"><div className="flex justify-end gap-1.5">
+          {(isPending || r.status === "assigned") && (
+            r.status === "assigned"
+              ? <button type="button" className="ride-act ride-act-ok" disabled data-confirmed aria-label="Ride confirmed" title="Confirmed: a driver and a vehicle are assigned"><Check size={16} aria-hidden /></button>
+              : <button type="button" className="ride-act ride-act-ok" disabled={!ready || saving || r.expired} onClick={confirm} aria-label="Confirm ride"
+                title={r.expired ? "Its pickup time has passed" : ready ? "Confirm: assign this driver and vehicle" : "Choose a driver and a vehicle first"}><Check size={16} aria-hidden /></button>
+          )}
+          {(isPending || r.status === "assigned") && (
+            <button type="button" className="ride-act ride-act-reject" disabled={saving} onClick={() => onReject(r)} aria-label="Reject ride" title="Reject this ride: it is cancelled, with a reason the rider is told"><X size={16} aria-hidden /></button>
+          )}
+        </div></td>
+      </tr>
+      {open && (
+        <tr className="ride-detail-row" data-ride-detail={r.id}>
+          <td colSpan={cols}>
+            <div className="ride-detail" id={`ride-detail-${r.id}`} role="region" aria-label={`Details of ${r.requestedByName}'s ride`}>
+              <dl className="ride-dl">
+                <Item label="Pickup">{r.pickup}</Item>
+                <Item label="Drop-off">{r.dropoff}</Item>
+                <Item label="Stops, in order">{r.stops.length ? <ol className="list-decimal pl-4">{r.stops.map((s, i) => <li key={i}>{s.text}</li>)}</ol> : <span className="text-muted">None</span>}</Item>
+                <Item label="Passengers">{r.passengers}</Item>
+                <Item label="When">{whenText(r)}</Item>
+                <Item label="Return">{back ? `${back} (the last day of the trip)` : <span className="text-muted">One way</span>}</Item>
+                <Item label="Driver">{r.driverName ?? <span className="text-muted">Not assigned yet</span>}</Item>
+                <Item label="Vehicle">
+                  {editable && r.status === "assigned" ? (
+                    <span className="flex items-center gap-1.5">
+                      <select className="ride-select" data-vehicle-detail aria-label={`Change the vehicle of ${r.requestedByName}'s ride`} value={r.vehicleId ?? ""} disabled={saving}
+                        onFocus={loadBusy} onPointerDown={loadBusy} onChange={(e) => onVehicleInDetails(e.target.value)}>
+                        {vehicleOptions("Select vehicle…", r.vehicleId ?? null)}
+                      </select>
+                    </span>
+                  ) : r.vehiclePlate ? `${r.vehiclePlate}${r.vehicleModel ? ` (${r.vehicleModel})` : ""}` : <span className="text-muted">Not assigned yet</span>}
+                </Item>
+                <Item label="Requested by">{r.requestedByName}{r.requestedByBranch ? ` · ${r.requestedByBranch}` : ""}</Item>
+                <Item label="Booked on">{formatIST(r.createdAt)}</Item>
+                <Item label="Status"><StatusBadge status={r.status} />{r.expired && <><span className="ride-expired-badge ml-2">Expired</span><span className="mt-1 block text-xs text-muted">Its pickup time has passed and it was never started.</span></>}</Item>
+                {(otp || (r.status === "assigned" && trips)) && (
+                  <Item label="OTP (the rider shows it to the driver)">
+                    {otp ? <span className={`inline-block rounded-pill px-2.5 py-0.5 text-xs font-semibold ${otp[1]}`} data-otp-state={r.otpState}>{otp[0]}</span>
+                      : <span>{r.hasOtp ? "Made when the ride was assigned" : "None (the ride starts without one)"}</span>}
+                    {r.otpState === "active" && r.otpExpiresAt && <span className="mt-1 block text-xs text-muted">The rider&apos;s OTP works until {formatIST(r.otpExpiresAt)}.</span>}
+                    <span className="mt-1 block text-xs text-muted">Only the rider sees the code, on My Rides.</span>
+                    {canNewOtp && (
+                      <button type="button" className="btn btn-ghost btn-sm mt-2" disabled={saving} title="Make a new OTP: the rider sees it on My Rides"
+                        onClick={() => void save(() => cabsApi(`/api/cabs/rides/${r.id}/otp/reset`, "POST"), "New OTP made. The rider sees it on My Rides.", () => {})}><KeyRound size={14} aria-hidden /> New OTP</button>
+                    )}
+                  </Item>
+                )}
+                <Item label="Notes" wide>{r.notes ? <span className="whitespace-pre-wrap">{r.notes}</span> : <span className="text-muted">None</span>}</Item>
+                {r.status === "cancelled" && r.cancelReason && <Item label="Cancelled" wide>{r.cancelledByName ? `by ${r.cancelledByName}: ` : ""}{r.cancelReason}</Item>}
+              </dl>
+            </div>
+          </td>
+        </tr>
+      )}
+    </tbody>
+  );
+}

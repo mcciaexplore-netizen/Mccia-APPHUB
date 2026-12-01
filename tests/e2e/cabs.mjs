@@ -315,8 +315,8 @@ try {
   }
 
   section("assigning");
-  await go(A.page, "/cabs/admin/trips?status=pending");
-  await A.page.locator(`tr[data-ride="${r1.id}"]`).getByRole("button", { name: "Assign" }).click();
+  await go(A.page, "/cabs/admin/pending");
+  await A.page.locator(`article[data-ride="${r1.id}"]`).getByRole("button", { name: "Assign" }).click();
   await A.page.locator("[role=dialog] select[name=driverId]").selectOption(dr1.id);
   check("picking a driver chooses no car for you; every active car is offered with its seats, an inactive one is not",
     (await A.page.locator("[role=dialog] select[name=vehicleId]").inputValue()) === ""
@@ -340,8 +340,8 @@ try {
   const alerted = await poll(async () => (await watch.evaluate(() => window.__notes)).find((n) => n.title === "Your ride is confirmed"), 40_000);
   check("the rider's open page alerts them that the ride is confirmed (within 30 seconds)", !!alerted && alerted.body.includes("ZZC Office") && alerted.body.includes("ZZC Driver"), JSON.stringify(alerted));
   await watch.close();
-  await go(A.page, "/cabs/admin/trips?status=pending");
-  await A.page.locator(`tr[data-ride="${rMulti.id}"]`).getByRole("button", { name: "Assign" }).click();
+  await go(A.page, "/cabs/admin/pending");
+  await A.page.locator(`article[data-ride="${rMulti.id}"]`).getByRole("button", { name: "Assign" }).click();
   const optText = (id) => A.page.$eval(`[role=dialog] select[name=vehicleId] option[value="${id}"]`, (o) => ({ disabled: o.disabled, text: o.textContent }));
   const [o1, o2] = [await optText(v1.id), await optText(v2.id)];
   check("assign dialog: a car with too few seats is marked \"Too small\" and can't be chosen; a big enough one can", o2.disabled && /Too small/.test(o2.text) && !o1.disabled && /7 seats/.test(o1.text), JSON.stringify([o1, o2]));
@@ -402,14 +402,15 @@ try {
   const btnNames = (loc) => loc.locator("td.ride-actions button").evaluateAll((bs) => bs.map((b) => (b.getAttribute("aria-label") || b.innerText).trim()).join("|"));
   await up1.locator("button.ride-name").click();
   const upDetail = A.page.locator(`tr.ride-detail-row[data-ride-detail="${r1.id}"]`);
-  check("Upcoming Rides: assigned rides soonest first, a line each; this one with its driver; opened, its car and \"OTP locked\"; Reassign, New OTP and Reject, no Assign", upOrder.join() === upWant.join()
+  check("Upcoming Rides: assigned rides soonest first, a line each; this one with its driver; opened, its car and \"OTP locked\" and a New OTP button; the row has just the green tick (confirmed) and the red X", upOrder.join() === upWant.join()
     && (await up1.innerText()).includes("ZZC Driver") && (await upDetail.innerText()).includes("ZZC 01 AA 1111") && (await upDetail.locator('[data-otp-state="locked"]').count()) === 1
-    && (await btnNames(up1)) === "Reassign|New OTP|Reject ride");
+    && (await upDetail.getByRole("button", { name: "New OTP" }).count()) === 1 && (await btnNames(up1)) === "Ride confirmed|Reject ride");
   await go(S.page, "/cabs/rides");
   check("the rider is told their OTP can no longer be used", (await S.page.locator(`[data-ride="${r1.id}"]`).innerText()).includes("can no longer be used"));
   check("a staffer cannot make a new OTP (403)", (await api(S.page, `/api/cabs/rides/${r1.id}/otp/reset`, "POST")).status === 403);
   await go(A.page, "/cabs/admin/trips");
-  await A.page.locator(`tr[data-ride="${r1.id}"]`).getByRole("button", { name: "New OTP" }).click();
+  await A.page.locator(`tr.ride-row[data-ride="${r1.id}"] button.ride-name`).click();
+  await A.page.locator(`tr.ride-detail-row[data-ride-detail="${r1.id}"]`).getByRole("button", { name: "New OTP" }).click();
   check("an admin makes a new OTP on All Rides", await toast(A.page, "New OTP made"));
   const otp2 = await poll(async () => { const o = (await sql`select * from cab_ride_otps where ride_id = ${r1.id}`)[0]; return o.attempts === 0 ? o : null; });
   check("…with no tries used; the rider sees it, and it is recorded", !!otp2 && (await sql`select 1 from cab_audit_log where ride_id = ${r1.id} and action = 'otp_reset'`).length === 1);
@@ -417,9 +418,9 @@ try {
   check("…on My Rides", (await S.page.locator(`[data-ride="${r1.id}"] [data-otp]`).innerText()).includes(otp2.otp));
   await go(A.page, "/cabs/admin/upcoming");
   await A.page.locator(`tr.ride-row[data-ride="${r1.id}"] button.ride-name`).click();
-  check("…and Upcoming Rides shows it active, with until when, and Reassign and Reject only", (await A.page.locator(`tr.ride-detail-row[data-ride-detail="${r1.id}"] [data-otp-state="active"]`).count()) === 1
+  check("…and Upcoming Rides shows it active, with until when, and no New OTP button (it is not needed)", (await A.page.locator(`tr.ride-detail-row[data-ride-detail="${r1.id}"] [data-otp-state="active"]`).count()) === 1
     && (await A.page.locator(`tr.ride-detail-row[data-ride-detail="${r1.id}"]`).innerText()).includes("works until")
-    && (await btnNames(A.page.locator(`tr.ride-row[data-ride="${r1.id}"]`))) === "Reassign|Reject ride");
+    && (await A.page.locator(`tr.ride-detail-row[data-ride-detail="${r1.id}"]`).getByRole("button", { name: "New OTP" }).count()) === 0 && (await btnNames(A.page.locator(`tr.ride-row[data-ride="${r1.id}"]`))) === "Ride confirmed|Reject ride");
 
   // Upcoming Rides: the From / To days, the sort toggle, and an expired ride (pickup time passed, never started)
   const r1row = await ride(r1.id);
@@ -441,6 +442,27 @@ try {
     (await expRow.getAttribute("data-expired")) === "true" && (await expRow.locator("[data-expired-badge]").count()) === 1 && (await expRow.locator(".ride-when").evaluate((e) => getComputedStyle(e).textDecorationLine)) === "line-through"
     && (await A.page.locator("tr.ride-row").last().getAttribute("data-ride")) === r1.id);
   await sql`update cab_rides set scheduled_for = ${r1row.scheduled_for} where id = ${r1.id}`;
+
+  // The Driver drop-down on All Trips: an assigned ride changes driver at once; a pending one takes a driver and a car, then the green tick
+  const ddDay = istSlot(25, 10).slice(0, 10);
+  const rD1 = (await api(S.page, "/api/cabs/rides", "POST", { pickup: "ZZC Dropdown One", dropoff: "ZZC Dropdown Two", scheduledFor: istSlot(25, 10) })).body;
+  const rD2 = (await api(S.page, "/api/cabs/rides", "POST", { pickup: "ZZC Dropdown Three", dropoff: "ZZC Dropdown Four", scheduledFor: istSlot(25, 16) })).body;
+  check("(set-up) two rides for the Driver drop-down, one assigned to the second driver and car", !!rD1?.id && !!rD2?.id && (await api(A.page, `/api/cabs/rides/${rD2.id}/assign`, "POST", { driverId: dr2.id, vehicleId: v2.id })).status === 200);
+  await go(A.page, `/cabs/admin/trips?from=${ddDay}&to=${ddDay}`);
+  const dd2 = A.page.locator(`tr.ride-row[data-ride="${rD2.id}"] [data-driver-select]`);
+  check("All Trips: an assigned ride's Driver is a drop-down showing its driver; no Reassign button, just the green tick (confirmed) and the red X",
+    (await dd2.inputValue()) === dr2.id && (await btnNames(A.page.locator(`tr.ride-row[data-ride="${rD2.id}"]`))) === "Ride confirmed|Reject ride" && (await A.page.getByRole("button", { name: /reassign/i }).count()) === 0);
+  await dd2.selectOption(dr1.id);
+  check("choosing another driver there reassigns the ride at once, keeping the car", !!(await poll(async () => { const x = await ride(rD2.id); return x.driver_id === dr1.id && x.vehicle_id === v2.id && x.status === "assigned"; })) && await toast(A.page, "Ride reassigned"));
+  check("…and the same driver, rider and audit trail as the old Reassign: the change is recorded", !!(await poll(async () => (await sql`select 1 from cab_audit_log where ride_id = ${rD2.id} and action = 'ride_reassigned'`).length === 1)));
+  const rowD1 = A.page.locator(`tr.ride-row[data-ride="${rD1.id}"]`);
+  check("a pending ride: \"Select driver…\"; the green tick is off until a driver and a car are chosen", (await rowD1.locator("[data-driver-select]").inputValue()) === "" && await rowD1.getByRole("button", { name: "Confirm ride" }).isDisabled());
+  await rowD1.locator("[data-driver-select]").selectOption(dr1.id);
+  check("a driver alone saves nothing (a car is needed, and none is picked for you): a car box appears and the ride is still pending", (await rowD1.locator("[data-vehicle-select]").count()) === 1 && (await ride(rD1.id)).status === "pending" && await rowD1.getByRole("button", { name: "Confirm ride" }).isDisabled());
+  await rowD1.locator("[data-vehicle-select]").selectOption(v1.id);
+  await rowD1.getByRole("button", { name: "Confirm ride" }).click();
+  check("with both chosen the green tick assigns the ride", !!(await poll(async () => { const x = await ride(rD1.id); return x.status === "assigned" && x.driver_id === dr1.id && x.vehicle_id === v1.id; })));
+  for (const id of [rD1.id, rD2.id]) await api(A.page, `/api/cabs/rides/${id}/cancel?as=admin`, "POST", { reason: "ZZC drop-down check done" });
 
   section("driving: navigation and live location");
   await go(D.page, "/cabs/driver");
@@ -780,7 +802,9 @@ try {
       && (await api(A.page, `/api/cabs/rides/${r8.id}/start?as=admin`, "POST")).status === 403 && (await ride(r8.id)).status === "assigned");
     await go(A.page, "/cabs/admin/trips");
     const actions8 = (await A.page.locator(`tr[data-ride="${r8.id}"] button`).evaluateAll((bs) => bs.map((b) => (b.getAttribute("aria-label") || b.innerText).trim())));
-    check("All Rides: an assigned ride offers New OTP and Reject (cancel), no Start or Complete", actions8.includes("New OTP") && actions8.includes("Reject ride") && !actions8.some((t) => /^(Start|Complete)/.test(t)), actions8.join("|"));
+    await A.page.locator(`tr.ride-row[data-ride="${r8.id}"] button.ride-name`).click();
+    check("All Rides: an assigned ride offers the green tick (confirmed) and Reject (cancel) in its row and New OTP in its details, no Start or Complete",
+      actions8.includes("Ride confirmed") && actions8.includes("Reject ride") && !actions8.some((t) => /^(Start|Complete|Reassign|Assign)/.test(t)) && (await A.page.locator(`tr.ride-detail-row[data-ride-detail="${r8.id}"]`).getByRole("button", { name: "New OTP" }).count()) === 1, actions8.join("|"));
     check("the admin can still cancel it, with a reason", (await api(A.page, `/api/cabs/rides/${r8.id}/cancel?as=admin`, "POST", { reason: "ZZC driver has no app yet" })).status === 200 && (await ride(r8.id)).status === "cancelled");
     if (process.env.E2E_SMTP_LOG) {
       const all = (await import("node:fs")).readFileSync(process.env.E2E_SMTP_LOG, "utf8");
@@ -989,8 +1013,8 @@ try {
   check("a vehicle with a ride within 2 hours is refused: \"Vehicle already assigned at this time\"", busyCar.status === 409 && busyCar.body?.error === "Vehicle already assigned at this time", JSON.stringify(busyCar));
   const clash = await api(A.page, `/api/cabs/rides/${rC.id}/conflicts`, "GET");
   check("the conflicts for that ride: the busy driver and vehicle", clash.status === 200 && clash.body.drivers.includes(dr2.id) && clash.body.vehicles.includes(v2.id) && !clash.body.drivers.includes(dr1.id), JSON.stringify(clash.body));
-  await go(A.page, "/cabs/admin/trips?status=pending");
-  await A.page.locator(`tr[data-ride="${rC.id}"]`).getByRole("button", { name: "Assign" }).click();
+  await go(A.page, "/cabs/admin/pending");
+  await A.page.locator(`article[data-ride="${rC.id}"]`).getByRole("button", { name: "Assign" }).click();
   await A.page.locator("[role=dialog] [data-busy-note]").waitFor({ timeout: 10000 }).catch(() => {});
   const optDisabled = (sel) => A.page.$eval(sel, (o) => o.disabled && o.textContent.trim()).catch(() => "");
   check("the assign dialog marks and disables the busy driver (\"Busy at this time\") and vehicle (\"In use at this time\")",
