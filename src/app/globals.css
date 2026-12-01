@@ -280,6 +280,13 @@ h1 { letter-spacing: -0.03em; font-weight: 800; }
   .ride-select:focus-visible { outline: 2px solid var(--c-primary); outline-offset: 1px; }
   .ride-select:disabled { cursor: not-allowed; opacity: 0.75; }
   @media (max-width: 640px) { .ride-select { font-size: 16px; } }
+  /* "Force assign": small, in the danger colour, under the drop-down; pressed it is filled so it is plain that busy ones can be chosen. */
+  .ride-force {
+    display: inline-flex; align-items: center; gap: 0.25rem; margin-top: 0.35rem; padding: 0.05rem 0.4rem; border: 1px solid var(--c-red-tint-border); border-radius: var(--radius-pill);
+    background: transparent; color: var(--text-danger); font-size: 0.68rem; font-weight: 600; cursor: pointer;
+  }
+  .ride-force:hover, .ride-force[aria-pressed="true"] { background: var(--c-red-tint); }
+  .ride-force:focus-visible { outline: 2px solid var(--c-primary); outline-offset: 2px; }
   .ride-save { display: inline-grid; place-items: center; width: 1rem; height: 1rem; flex: none; }
   /* The two buttons of a ride: the green tick (confirm) and the red X (reject). Icons only (they draw in currentColor), with a tooltip. */
   .ride-act {

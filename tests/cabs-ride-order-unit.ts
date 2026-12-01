@@ -3,6 +3,7 @@
  * Run as part of `npm run test:unit` (tests/unit.ts calls cabsRideOrderUnit()).
  */
 import { readFileSync } from "node:fs";
+import { busyText, forceMessage, spanText, type BusySpan } from "../src/lib/cabs/busy";
 import { dayParam, firstParam, isExpired, listHref, orderRides, parseSort, rideTier } from "../src/lib/cabs/ride-order";
 
 type Eq = (name: string, got: unknown, want: unknown) => void;
@@ -53,6 +54,22 @@ export function cabsRideOrderUnit(eq: Eq): void {
   eq("cabs list: an address keeps the filled-in values and leaves the empty ones out",
     [listHref("/cabs/admin/trips", { from: "2026-12-01", to: "", sort: "desc" }), listHref("/cabs/admin/trips", { from: "", sort: undefined }), listHref("/p", { status: "pending", driver: "a b&c" })],
     ["/cabs/admin/trips?from=2026-12-01&sort=desc", "/cabs/admin/trips", "/p?status=pending&driver=a+b%26c"]);
+
+  // Who is busy: what the drop-downs say, and the warning before an admin forces it (src/lib/cabs/busy.ts)
+  const ist = (iso: string) => new Date(Date.parse(iso) - 5.5 * 3600_000).toISOString(); // an India time written as if it were UTC -> the instant
+  const trip: BusySpan = { rideId: "t", who: "Prashant", start: ist("2026-11-28T08:00:00.000Z"), end: ist("2026-12-01T23:59:59.999Z"), status: "assigned" };
+  const single: BusySpan = { rideId: "s", who: "Meera", start: ist("2026-11-30T10:00:00.000Z"), end: ist("2026-11-30T10:00:00.000Z"), status: "assigned" };
+  const dayLong: BusySpan = { rideId: "d", who: "Ravi", start: ist("2026-11-28T08:00:00.000Z"), end: ist("2026-11-29T08:00:00.000Z"), status: "assigned" };
+  eq("cabs busy: a multi-day trip is busy over its days (\"28 Nov–1 Dec\"), a single ride at its time, a trip with no last day for the day it is taken as",
+    [spanText(trip, NOW), spanText(single, NOW), spanText(dayLong, NOW)], ["28 Nov–1 Dec", "30 Nov, 10:00 AM", "28 Nov–29 Nov"]);
+  eq("cabs busy: a span in another year says the year", spanText({ start: ist("2025-11-28T08:00:00.000Z"), end: ist("2025-12-01T23:59:59.999Z") }, NOW), "28 Nov 2025–1 Dec 2025");
+  eq("cabs busy: the drop-down says \"Busy 28 Nov–1 Dec\"; with more rides, the first and how many more; nothing busy says nothing",
+    [busyText([trip], NOW), busyText([single], NOW), busyText([trip, single, dayLong], NOW), busyText([], NOW), busyText(undefined, NOW)],
+    ["Busy 28 Nov–1 Dec", "Busy 30 Nov, 10:00 AM", "Busy 28 Nov–1 Dec +2 more", "", ""]);
+  eq("cabs busy: the force warning names the other ride; it covers the vehicle, the driver or both; nothing busy has none",
+    [forceMessage({ vehicle: [trip] }, NOW), forceMessage({ driver: [single] }, NOW), forceMessage({ vehicle: [trip], driver: [single] }, NOW), forceMessage({}, NOW), forceMessage({ vehicle: [], driver: [] }, NOW)],
+    ["This vehicle is already assigned to another ride (Prashant, 28 Nov–1 Dec). Force assign anyway?", "This driver already has another ride (Meera, 30 Nov, 10:00 AM). Force assign anyway?",
+      "This vehicle is already assigned to another ride (Prashant, 28 Nov–1 Dec). This driver already has another ride (Meera, 30 Nov, 10:00 AM). Force assign anyway?", null, null]);
 
   // The table's colours (src/app/globals.css): all variables, no literals, nothing a phone without color-mix() would drop
   const css = readFileSync(new URL("../src/app/globals.css", import.meta.url), "utf8").replace(/\r\n/g, "\n");
