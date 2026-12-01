@@ -407,6 +407,13 @@
       "when": 1796107658228,
       "tag": "0057_recruitment_calendar",
       "breakpoints": true
+    },
+    {
+      "idx": 58,
+      "version": "7",
+      "when": 1796127468046,
+      "tag": "0058_hr_profiles",
+      "breakpoints": true
     }
   ]
 }
