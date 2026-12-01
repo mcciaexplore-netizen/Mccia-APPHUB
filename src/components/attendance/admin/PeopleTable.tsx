@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import Link from "next/link";
 import { Modal } from "@/components/Modal";
 import { updatePersonAction } from "@/lib/attendance/actions/admin";
 import { EMPLOYMENT_LABEL, EMPLOYMENT_TYPES } from "@/lib/attendance/att.manifest";
@@ -23,8 +24,11 @@ export type PersonRow = {
   dateOfBirth: string | null;
 };
 
-/** Everyone in Attendance with their shift, manager and employment type; Edit changes them (the manager is the hub's own field). */
-export function PeopleTable({ people, shifts }: { people: PersonRow[]; shifts: { id: string; name: string; isDefault: boolean }[] }) {
+/**
+ * Everyone in Attendance with their shift, manager and employment type; Edit changes them (the manager is the hub's own field). With
+ * `profiles` (HR profiles switched on, and the viewer may see them), each name opens the person's HR profile (/hr-admin/employees/<id>).
+ */
+export function PeopleTable({ people, shifts, profiles = false }: { people: PersonRow[]; shifts: { id: string; name: string; isDefault: boolean }[]; profiles?: boolean }) {
   const [q, setQ] = useState("");
   const [editing, setEditing] = useState<PersonRow | null>(null);
   const shown = useMemo(() => {
@@ -56,6 +60,7 @@ export function PeopleTable({ people, shifts }: { people: PersonRow[]; shifts: {
                 </span>
                 <span className="shrink-0 text-sm font-semibold text-[var(--att-primary-2)]">Edit</span>
               </button>
+              {profiles && <Link href={`/hr-admin/employees/${p.id}`} className="-mt-2 block px-5 pb-3 text-xs font-semibold text-[var(--att-primary)]">Open HR profile →</Link>}
             </li>
           ))}
         </ul>
@@ -75,7 +80,7 @@ export function PeopleTable({ people, shifts }: { people: PersonRow[]; shifts: {
               {shown.map((p) => (
                 <tr key={p.id}>
                   <td>
-                    <p className="font-semibold">{p.name}</p>
+                    {profiles ? <Link href={`/hr-admin/employees/${p.id}`} className="font-semibold hover:text-[var(--att-primary)] hover:underline">{p.name}</Link> : <p className="font-semibold">{p.name}</p>}
                     <p className="text-xs att-muted">{[p.designation, p.teamName].filter(Boolean).join(" · ") || p.email}</p>
                   </td>
                   <td>{p.managerName ?? <Badge tone="amber">None: HR</Badge>}</td>
