@@ -2,6 +2,7 @@
  * Cabs Admin's ride tables: which rides are expired, and the order of Upcoming Rides and All Trips (src/lib/cabs/ride-order.ts).
  * Run as part of `npm run test:unit` (tests/unit.ts calls cabsRideOrderUnit()).
  */
+import { readFileSync } from "node:fs";
 import { dayParam, firstParam, isExpired, listHref, orderRides, parseSort, rideTier } from "../src/lib/cabs/ride-order";
 
 type Eq = (name: string, got: unknown, want: unknown) => void;
@@ -52,4 +53,24 @@ export function cabsRideOrderUnit(eq: Eq): void {
   eq("cabs list: an address keeps the filled-in values and leaves the empty ones out",
     [listHref("/cabs/admin/trips", { from: "2026-12-01", to: "", sort: "desc" }), listHref("/cabs/admin/trips", { from: "", sort: undefined }), listHref("/p", { status: "pending", driver: "a b&c" })],
     ["/cabs/admin/trips?from=2026-12-01&sort=desc", "/cabs/admin/trips", "/p?status=pending&driver=a+b%26c"]);
+
+  // The table's colours (src/app/globals.css): all variables, no literals, nothing a phone without color-mix() would drop
+  const css = readFileSync(new URL("../src/app/globals.css", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+  const from = css.indexOf("/* Cabs Admin's ride tables (Upcoming Rides");
+  const dd = css.indexOf("  .ride-dl dd {");
+  const ddEnd = css.indexOf("\n", dd);
+  const forced = css.slice(ddEnd, css.indexOf("\n  }\n", css.indexOf("@media (forced-colors: active)", ddEnd)) + 5);
+  const normal = css.slice(from, ddEnd);
+  const values = (src: string) => [...src.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([\w-]+)\s*:\s*([^;{}]+)(?=[;}])/g)].map((m) => m[2].replace(/var\([^)]*\)/g, " ").trim());
+  const literal = (v: string) => /#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color-mix|color)\(|\b(?:white|black|gray|grey|red|green|blue|orange|yellow|purple|silver)\b/i.test(v);
+  eq("cabs colours: the table's rules write no colour into a rule: no hex, rgb(), hsl(), color-mix() or colour names, only variables",
+    [from > 0, dd > from, values(normal).length > 40, values(normal).filter(literal)], [true, true, true, []]);
+  eq("cabs colours: high-contrast mode uses the system's own colours only (GrayText, Highlight, CanvasText, ButtonText)",
+    [forced.includes("GrayText"), forced.includes("Highlight"), values(forced).filter(literal)], [true, true, []]);
+  eq("cabs colours: the names the table's colours are written with are each a hub token",
+    ["--text-primary: var(--c-text)", "--text-secondary: var(--c-muted)", "--text-muted: var(--c-subtle)", "--text-danger: var(--c-red)", "--surface-1: var(--c-white)", "--surface-0: var(--c-row-open)", "--bg-neutral: var(--c-alt)"].map((d) => normal.includes(d)),
+    Array(7).fill(true));
+  eq("cabs colours: the row shades are tokens with a light and a dark value", ["--c-row-hover", "--c-row-open"].map((t) => css.split(`${t}:`).length - 1), [2, 2]);
+  eq("cabs colours: an expired ride's date is struck through in the text colour, the Expired badge is neutral, Reject uses the danger colour",
+    [/\.ride-expired \.ride-when \{[^}]*text-decoration-color: currentColor/.test(normal), /\.ride-expired-badge \{[^}]*background: var\(--bg-neutral\)[^}]*color: var\(--text-secondary\)/.test(normal), /\.ride-act-reject \{ color: var\(--text-danger\); \}/.test(normal)], [true, true, true]);
 }

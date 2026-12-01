@@ -12,6 +12,10 @@
   --c-muted: #475569;
   --c-subtle: #64748b;
   --c-alt: #f8fafc;
+  --c-row-hover: #f0f5f6;   /* a table row under the pointer */
+  --c-row-open: #f4f8f8;    /* a table row that is open, and its details */
+  --c-amber-tint: #fef3c7;
+  --c-amber-text: #b45309;
   --c-dark: #060913;
   --c-white: #ffffff;
   --c-card: rgba(255, 255, 255, 0.7);
@@ -220,25 +224,28 @@ h1 { letter-spacing: -0.03em; font-weight: 800; }
 
   /* Cabs Admin's ride tables (Upcoming Rides, All Trips): one line a ride; the Name column stays put while a narrow screen scrolls the table sideways;
      pressing a name opens a row of details under it. Each ride is its own <tbody> (its line and, when open, its details), so every other ride can be
-     shaded without the details row spoiling the count. The shades are colours with no see-through, so the fixed column covers what scrolls under it. */
+     shaded without the details row spoiling the count. Every colour is a variable (the hub's tokens, which dark mode swaps), and every shade is a solid
+     colour, so the fixed column covers what scrolls under it on any browser (no color-mix(), which older phones lack). */
   .ride-table-wrap {
-    container-type: inline-size; background: var(--c-white); border: 1px solid var(--c-border);
+    /* The names this table's colours are written with, each one a hub token. */
+    --text-primary: var(--c-text); --text-secondary: var(--c-muted); --text-muted: var(--c-subtle); --text-danger: var(--c-red);
+    --surface-1: var(--c-white); --surface-0: var(--c-row-open); --bg-neutral: var(--c-alt);
+    container-type: inline-size; background: var(--surface-1); border: 1px solid var(--c-border);
     border-radius: var(--radius-lg); overflow-x: auto;
   }
   .ride-table {
-    --ride-bg: var(--c-white); --ride-zebra: var(--c-alt);
-    --ride-hover: color-mix(in srgb, var(--c-primary) 7%, var(--c-white)); --ride-open: color-mix(in srgb, var(--c-primary) 5%, var(--c-white));
-    width: 100%; min-width: 44rem; border-collapse: separate; border-spacing: 0; font-size: 0.83rem;
+    --ride-bg: var(--surface-1); --ride-zebra: var(--c-alt); --ride-hover: var(--c-row-hover); --ride-open: var(--surface-0);
+    width: 100%; min-width: 44rem; border-collapse: separate; border-spacing: 0; font-size: 0.83rem; color: var(--text-primary);
   }
   .ride-table[data-ride-table="trips"] { min-width: 50rem; }
   .ride-table th {
-    background: var(--c-alt); color: var(--c-subtle); text-align: left; padding: 0.55rem 0.5rem; white-space: nowrap;
+    background: var(--bg-neutral); color: var(--text-muted); text-align: left; padding: 0.55rem 0.5rem; white-space: nowrap;
     font-size: 0.68rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em;
   }
-  .ride-table td { padding: 0.4rem 0.5rem; border-top: 1px solid var(--c-border); background: var(--ride-bg); vertical-align: middle; }
+  .ride-table td { padding: 0.4rem 0.5rem; border-top: 1px solid var(--c-border); background-color: var(--ride-bg); color: var(--text-primary); vertical-align: middle; }
   .ride-table th.ride-sticky, .ride-table td.ride-sticky { position: sticky; left: 0; z-index: 1; }
   .ride-table th.ride-sticky { z-index: 2; }
-  /* From tablet up the Actions column is fixed on the right too, so Assign and Reject stay in reach when the table is wider than its box. */
+  /* From tablet up the Actions column is fixed on the right too, so the buttons stay in reach when the table is wider than its box. */
   @media (min-width: 768px) {
     .ride-table th.ride-actions, .ride-table td.ride-actions { position: sticky; right: 0; z-index: 1; }
     .ride-table th.ride-actions { z-index: 2; }
@@ -250,28 +257,63 @@ h1 { letter-spacing: -0.03em; font-weight: 800; }
   /* The places wrap rather than being cut off: the drop-off is the part an admin needs. */
   .ride-where { min-width: 10rem; max-width: 15rem; line-height: 1.3; }
   .ride-name {
-    display: inline-flex; align-items: center; gap: 0.3rem; max-width: 9rem; text-align: left; font-weight: 600; color: var(--c-text); cursor: pointer;
+    display: inline-flex; align-items: center; gap: 0.3rem; max-width: 9rem; text-align: left; font-weight: 600; color: var(--text-primary); cursor: pointer;
   }
-  /* An expired ride (pending or assigned, pickup time passed): everything grey, the date struck through, a small grey badge. */
-  .ride-expired td, .ride-expired .ride-name { color: var(--c-subtle); }
-  .ride-expired .ride-when { text-decoration: line-through; }
+  /* An expired ride (pending or assigned, pickup time passed): everything muted grey, the date struck through in the same grey, a small neutral badge. */
+  .ride-expired td, .ride-expired .ride-name, .ride-expired .ride-select { color: var(--text-muted); }
+  .ride-expired .ride-when { text-decoration: line-through; text-decoration-color: currentColor; }
   .ride-expired .ride-status { opacity: 0.6; }
   .ride-expired-badge {
     display: inline-block; margin-top: 0.1rem; padding: 0 0.45rem; border: 1px solid var(--c-border); border-radius: var(--radius-pill);
-    background: var(--c-alt); color: var(--c-subtle); font-size: 0.64rem; font-weight: 700; line-height: 1.5; letter-spacing: 0.05em; text-transform: uppercase;
+    background: var(--bg-neutral); color: var(--text-secondary); font-size: 0.64rem; font-weight: 700; line-height: 1.5; letter-spacing: 0.05em; text-transform: uppercase;
   }
+  .ride-otp-expired { background: var(--c-amber-tint); color: var(--c-amber-text); }
   .ride-name:hover { color: var(--c-primary); }
   .ride-name:focus-visible { outline: 2px solid var(--c-primary); outline-offset: 3px; border-radius: 4px; }
-  .ride-chevron { color: var(--c-subtle); transition: transform 0.15s var(--ease); }
+  .ride-chevron { color: var(--text-muted); transition: transform 0.15s var(--ease); }
   .ride-group[data-open="true"] .ride-chevron { transform: rotate(90deg); color: var(--c-primary); }
+  /* The Driver drop-down (and the car box under it on a pending ride): saves as soon as it is changed; a spinner or a tick sits beside it. */
+  .ride-select {
+    min-width: 9.5rem; max-width: 12rem; padding: 0.3rem 0.5rem; border: 1px solid var(--c-border); border-radius: var(--radius-md);
+    background-color: var(--surface-1); color: var(--text-primary); font-size: 0.82rem; line-height: 1.3; cursor: pointer;
+  }
+  .ride-select:focus-visible { outline: 2px solid var(--c-primary); outline-offset: 1px; }
+  .ride-select:disabled { cursor: not-allowed; opacity: 0.75; }
+  @media (max-width: 640px) { .ride-select { font-size: 16px; } }
+  .ride-save { display: inline-grid; place-items: center; width: 1rem; height: 1rem; flex: none; }
+  /* The two buttons of a ride: the green tick (confirm) and the red X (reject). Icons only (they draw in currentColor), with a tooltip. */
+  .ride-act {
+    display: inline-grid; place-items: center; width: 2rem; height: 2rem; padding: 0; border: 1px solid var(--c-border); border-radius: var(--radius-md);
+    background: var(--surface-1); color: var(--text-secondary); cursor: pointer; transition: background-color 0.15s var(--ease), border-color 0.15s var(--ease);
+  }
+  .ride-act:focus-visible { outline: 2px solid var(--c-primary); outline-offset: 2px; }
+  .ride-act:disabled { cursor: not-allowed; opacity: 0.45; }
+  .ride-act-ok { color: var(--c-green-text); }
+  .ride-act-ok:hover:not(:disabled) { background: var(--c-green-tint); border-color: var(--c-green-tint-border); }
+  .ride-act-ok[data-confirmed] { opacity: 1; cursor: default; background: var(--c-green-tint); border-color: var(--c-green-tint-border); }
+  .ride-act-reject { color: var(--text-danger); }
+  .ride-act-reject:hover:not(:disabled) { background: var(--c-red-tint); border-color: var(--c-red-tint-border); }
+  @media (pointer: coarse) { .ride-act { width: 44px; height: 44px; } }
   .ride-table .ride-detail-row td { padding: 0.35rem 0.6rem 0.9rem; border-top: 0; }
   /* The details stay as wide as the screen (not the whole table) and stay put while the table scrolls, so they read on a phone too. */
   .ride-detail { position: sticky; left: 0.6rem; }
   @supports (width: 1cqw) { .ride-detail { width: calc(100cqw - 1.2rem); } }
   .ride-dl { display: grid; gap: 0.75rem 1.5rem; grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr)); }
   .ride-dl > .ride-wide { grid-column: 1 / -1; }
-  .ride-dl dt { margin-bottom: 0.15rem; color: var(--c-subtle); font-size: 0.68rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; }
-  .ride-dl dd { margin: 0; color: var(--c-text); overflow-wrap: anywhere; }
+  .ride-dl dt { margin-bottom: 0.15rem; color: var(--text-muted); font-size: 0.68rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; }
+  .ride-dl dd { margin: 0; color: var(--text-primary); overflow-wrap: anywhere; }
+  /* High-contrast mode (Windows, and the contrast themes of some phones) replaces every colour with the system's: what the colours said is kept
+     with the system's own greys, outlines and borders. */
+  @media (forced-colors: active) {
+    .ride-expired td, .ride-expired .ride-name, .ride-expired .ride-select { color: GrayText; }
+    .ride-expired-badge { border-color: GrayText; color: GrayText; }
+    .ride-row:hover td { outline: 2px solid Highlight; outline-offset: -2px; }
+    .ride-group[data-open="true"] .ride-row td.ride-sticky { border-left: 4px solid Highlight; }
+    .ride-group[data-open="true"] .ride-detail-row td { border-bottom: 1px solid CanvasText; }
+    .ride-act { border-color: ButtonText; }
+    .ride-act:disabled { opacity: 1; color: GrayText; border-color: GrayText; }
+    .ride-act-ok[data-confirmed] { color: ButtonText; border-width: 2px; border-color: ButtonText; }
+  }
 
   .icon-tile {
     width: 44px; height: 44px; border-radius: var(--radius-btn); display: grid; place-items: center;
@@ -391,6 +433,10 @@ html.hub-dark {
   --c-card: #111111;
   --c-card-hover: #161616;
   --c-alt: #161616;         /* stripes, headers of tables, quiet fills */
+  --c-row-hover: #262626;
+  --c-row-open: #1f1f1f;
+  --c-amber-tint: rgba(251, 191, 36, 0.12);
+  --c-amber-text: #fbbf24;
   --c-text: #f5f5f5;
   --c-muted: #a3a3a3;
   --c-subtle: #8a8a8a;
@@ -428,12 +474,7 @@ html.hub-dark .icon-tile { color: var(--c-primary-text); }
 html.hub-dark .btn-ghost:hover:not(:disabled) { color: var(--c-primary-text); }
 html.hub-dark .apr-root { --z-accent: var(--c-primary-text); }
 html.hub-dark .table-wrap tbody tr:hover { background: rgba(255, 255, 255, 0.04); }
-/* Cabs Admin's ride tables: every other ride a shade lighter than the surface (--c-alt), the one under the pointer lighter still, and the opened
-   ride's details row a little lighter than its neighbours. */
-html.hub-dark .ride-table {
-  --ride-hover: color-mix(in srgb, #ffffff 9%, var(--c-white));
-  --ride-open: color-mix(in srgb, #ffffff 6%, var(--c-white));
-}
+/* Cabs Admin's ride tables: their shades (--c-alt, --c-row-hover, --c-row-open) are tokens, set in the block above; only the teal text is different here. */
 html.hub-dark .ride-name:hover { color: var(--c-primary-text); }
 html.hub-dark .ride-group[data-open="true"] .ride-chevron { color: var(--c-primary-text); }
 html.hub-dark .bg-white { background-color: var(--c-white); }
