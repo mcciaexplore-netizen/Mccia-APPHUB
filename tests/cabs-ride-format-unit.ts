@@ -2,7 +2,7 @@
  * The short texts of Cabs Admin's ride tables (src/lib/cabs/ride-format.ts): the date and time, the Location cell, the Return cell.
  * Run as part of `npm run test:unit` (tests/unit.ts calls cabsRideFormatUnit()).
  */
-import { dayText, dayTime, returnText, routeText, shortPlace, timeText, whenCell } from "../src/lib/cabs/ride-format";
+import { dayText, dayTime, returnText, routeText, shortPlace, timeText, waitingText, whenCell } from "../src/lib/cabs/ride-format";
 
 type Eq = (name: string, got: unknown, want: unknown) => void;
 
@@ -37,4 +37,10 @@ export function cabsRideFormatUnit(eq: Eq): void {
   eq("cabs table: with stops between it says how many (\"… (3 stops)\", \"… (1 stop)\") and the tooltip lists them in order",
     [routeText({ pickup: "MCCIA SB Road Office", dropoff: "Pune Airport", stops: [{ text: "A" }, { text: "B" }, { text: "C" }] }), routeText({ pickup: "MCCIA SB Road Office", dropoff: "Pune Airport", stops: [{ text: "Hotel" }] })],
     [{ short: "MCCIA SB Road Office → … (3 stops)", full: "MCCIA SB Road Office → A → B → C → Pune Airport" }, { short: "MCCIA SB Road Office → … (1 stop)", full: "MCCIA SB Road Office → Hotel → Pune Airport" }]);
+
+  // Pending Requests: how long a request has waited
+  const waited = (min: number) => waitingText(new Date(NOW - min * 60_000).toISOString(), NOW);
+  eq("cabs table: how long a request has waited reads \"25 min\", \"3 h 5 min\", \"3 days\"",
+    [waited(0), waited(25), waited(59), waited(60), waited(185), waited(2879), waited(2880), waited(4320)], ["0 min", "25 min", "59 min", "1 h 0 min", "3 h 5 min", "47 h 59 min", "2 days", "3 days"]);
+  eq("cabs table: a request booked in the future (a clock a little off) waited 0 min, not a negative time", waitingText(new Date(NOW + 5 * 60_000).toISOString(), NOW), "0 min");
 }

@@ -299,15 +299,19 @@ try {
     check("sidebar: Pending Requests shows how many rides are waiting, in red", Number(await A.page.locator("[data-pending-badge]").innerText()) === waitingNow, waitingNow);
     check("All Trips links to User Activity", (await A.page.locator("[data-user-activity-link]").getAttribute("href")) === "/cabs/admin/activity");
     await go(A.page, "/cabs/admin/pending");
-    const order = await A.page.locator("article[data-ride]").evaluateAll((els) => els.map((e) => e.getAttribute("data-ride")));
+    const order = await A.page.locator("tr.ride-row[data-ride]").evaluateAll((els) => els.map((e) => e.getAttribute("data-ride")));
     const want = (await sql`select id from cab_rides where status = 'pending' order by created_at`).map((r) => r.id);
-    const card1 = await A.page.locator(`article[data-ride="${r1.id}"]`).innerText();
-    check("Pending Requests: every waiting ride, the longest-waiting first, with rider, branch, route, time, passengers, Assign and Cancel", order.join() === want.join()
-      && ["ZZC Staffer", "ZZC Branch", "ZZC Office", "ZZC Airport", "passenger", "Waiting"].every((t) => card1.includes(t))
-      && (await A.page.locator(`article[data-ride="${r1.id}"] button`).allInnerTexts()).map((t) => t.trim()).join("|") === "Assign|Cancel", card1);
+    const row1 = A.page.locator(`tr.ride-row[data-ride="${r1.id}"]`);
+    const rowText = await row1.innerText();
+    check("Pending Requests: a compact table (no cards): every waiting ride, the longest-waiting first, with rider, route, time, how long it has waited, and just Assign and Cancel",
+      order.join() === want.join() && (await A.page.locator("article[data-ride]").count()) === 0 && ["ZZC Staffer", "ZZC Office → ZZC Airport", "Waiting"].every((t) => rowText.includes(t))
+      && (await row1.locator("td.ride-actions button").allInnerTexts()).map((t) => t.trim()).join("|") === "Assign|Cancel", rowText);
+    await row1.locator("button.ride-name").click();
+    const detail1 = (await A.page.locator(`tr.ride-detail-row[data-ride-detail="${r1.id}"]`).textContent()) ?? "";
+    check("…and opened, its branch and passengers", detail1.includes("ZZC Branch") && detail1.includes("Passengers"), detail1);
     const rQ = (await api(S.page, "/api/cabs/rides", "POST", { pickup: "ZZC Queue Pickup", dropoff: "ZZC Queue Drop", scheduledFor: istSlot(7, 10) })).body;
     await go(A.page, "/cabs/admin/pending");
-    await A.page.locator(`article[data-ride="${rQ.id}"]`).getByRole("button", { name: "Cancel" }).click();
+    await A.page.locator(`tr.ride-row[data-ride="${rQ.id}"]`).getByRole("button", { name: "Cancel", exact: true }).click();
     await A.page.fill("[role=dialog] textarea[name=reason]", "ZZC no longer needed");
     await A.page.locator("[role=dialog]").getByRole("button", { name: "Cancel ride" }).click();
     check("Pending Requests: Cancel with a reason", await toast(A.page, "Ride cancelled")
@@ -316,15 +320,15 @@ try {
 
   section("assigning");
   await go(A.page, "/cabs/admin/pending");
-  await A.page.locator(`article[data-ride="${r1.id}"]`).getByRole("button", { name: "Assign" }).click();
-  await A.page.locator("[role=dialog] select[name=driverId]").selectOption(dr1.id);
+  const pr1 = A.page.locator(`tr.ride-row[data-ride="${r1.id}"]`);
+  await pr1.locator("[data-driver-select]").selectOption(dr1.id);
   check("picking a driver chooses no car for you; every active car is offered with its seats, an inactive one is not",
-    (await A.page.locator("[role=dialog] select[name=vehicleId]").inputValue()) === ""
-    && (await A.page.locator(`[role=dialog] select[name=vehicleId] option[value="${v1.id}"]`).innerText()).includes("seats")
-    && (await A.page.locator(`[role=dialog] select[name=vehicleId] option[value="${v2.id}"]`).count()) === 1
-    && (await A.page.locator(`[role=dialog] select[name=vehicleId] option[value="${v3.id}"]`).count()) === 0);
-  await A.page.locator("[role=dialog] select[name=vehicleId]").selectOption(v1.id);
-  await A.page.locator("[role=dialog]").getByRole("button", { name: "Assign", exact: true }).click();
+    (await pr1.locator("[data-vehicle-select]").inputValue()) === ""
+    && (await pr1.locator(`[data-vehicle-select] option[value="${v1.id}"]`).innerText()).includes("seats")
+    && (await pr1.locator(`[data-vehicle-select] option[value="${v2.id}"]`).count()) === 1
+    && (await pr1.locator(`[data-vehicle-select] option[value="${v3.id}"]`).count()) === 0);
+  await pr1.locator("[data-vehicle-select]").selectOption(v1.id);
+  await pr1.getByRole("button", { name: "Assign", exact: true }).click();
   const r1a = await poll(async () => { const x = await ride(r1.id); return x.status === "assigned" ? x : null; });
   check("admin assigns on the page: assigned, with the driver's name and the plate kept on the ride", r1a?.driver_id === dr1.id && r1a.vehicle_id === v1.id && r1a.driver_name === "ZZC Driver" && r1a.vehicle_plate === "ZZC 01 AA 1111" && !!r1a.assigned_at, JSON.stringify(r1a));
   check("the staffer is told: confirmed, with the driver and the plate", (await notices(staffer)).some((n) => n.title === "Your ride is confirmed" && n.body.includes("Driver: ZZC Driver, Vehicle: ZZC 01 AA 1111")));
@@ -341,11 +345,11 @@ try {
   check("the rider's open page alerts them that the ride is confirmed (within 30 seconds)", !!alerted && alerted.body.includes("ZZC Office") && alerted.body.includes("ZZC Driver"), JSON.stringify(alerted));
   await watch.close();
   await go(A.page, "/cabs/admin/pending");
-  await A.page.locator(`article[data-ride="${rMulti.id}"]`).getByRole("button", { name: "Assign" }).click();
-  const optText = (id) => A.page.$eval(`[role=dialog] select[name=vehicleId] option[value="${id}"]`, (o) => ({ disabled: o.disabled, text: o.textContent }));
+  const pMulti = A.page.locator(`tr.ride-row[data-ride="${rMulti.id}"]`);
+  await pMulti.locator("[data-driver-select]").selectOption(dr2.id);
+  const optText = (id) => pMulti.locator(`[data-vehicle-select] option[value="${id}"]`).evaluate((o) => ({ disabled: o.disabled, text: o.textContent }));
   const [o1, o2] = [await optText(v1.id), await optText(v2.id)];
-  check("assign dialog: a car with too few seats is marked \"Too small\" and can't be chosen; a big enough one can", o2.disabled && /too small/.test(o2.text) && !o1.disabled && /7 seats/.test(o1.text), JSON.stringify([o1, o2]));
-  await A.page.locator("[role=dialog]").getByRole("button", { name: "Close", exact: true }).last().click();
+  check("Pending Requests: a car with too few seats is marked \"too small\" and can't be chosen; a big enough one can", o2.disabled && /too small/.test(o2.text) && !o1.disabled && /7 seats/.test(o1.text), JSON.stringify([o1, o2]));
   const small = await api(A.page, `/api/cabs/rides/${rMulti.id}/assign`, "POST", { driverId: dr2.id, vehicleId: v2.id });
   check("a car with fewer seats than passengers is refused (409)", small.status === 409 && /4 seats and this ride is for 6/.test(small.body?.error), JSON.stringify(small));
   await api(S.page, `/api/cabs/rides/${rMulti.id}/cancel`, "POST", {}); await api(S.page, `/api/cabs/rides/${rNow.id}/cancel`, "POST", {});
@@ -402,9 +406,11 @@ try {
   const btnNames = (loc) => loc.locator("td.ride-actions button").evaluateAll((bs) => bs.map((b) => (b.getAttribute("aria-label") || b.innerText).trim()).join("|"));
   await up1.locator("button.ride-name").click();
   const upDetail = A.page.locator(`tr.ride-detail-row[data-ride-detail="${r1.id}"]`);
-  check("Upcoming Rides: assigned rides soonest first, a line each; this one with its driver; opened, its car and \"OTP locked\" and a New OTP button; the row has just the green tick (confirmed) and the red X", upOrder.join() === upWant.join()
-    && (await up1.innerText()).includes("ZZC Driver") && (await upDetail.innerText()).includes("ZZC 01 AA 1111") && (await upDetail.locator('[data-otp-state="locked"]').count()) === 1
-    && (await upDetail.getByRole("button", { name: "New OTP" }).count()) === 1 && (await btnNames(up1)) === "Ride confirmed|Reject ride");
+  check("Upcoming Rides: assigned rides soonest first, a line each, read-only: the driver as plain text, Status Assigned, no drop-down and no buttons; opened, its car and \"OTP locked\" with a link to All Trips for a new one (no button)", upOrder.join() === upWant.join()
+    && (await up1.locator("[data-driver-cell]").innerText()).trim() === "ZZC Driver" && (await up1.locator("[data-status-cell]").innerText()).trim() === "Assigned"
+    && (await A.page.locator(".ride-table select").count()) === 0 && (await A.page.locator(".ride-table .ride-actions").count()) === 0
+    && (await upDetail.innerText()).includes("ZZC 01 AA 1111") && (await upDetail.locator('[data-otp-state="locked"]').count()) === 1
+    && (await upDetail.locator("[data-new-otp-link]").count()) === 1 && (await upDetail.getByRole("button").count()) === 0);
   await go(S.page, "/cabs/rides");
   check("the rider is told their OTP can no longer be used", (await S.page.locator(`[data-ride="${r1.id}"]`).innerText()).includes("can no longer be used"));
   check("a staffer cannot make a new OTP (403)", (await api(S.page, `/api/cabs/rides/${r1.id}/otp/reset`, "POST")).status === 403);
@@ -420,7 +426,7 @@ try {
   await A.page.locator(`tr.ride-row[data-ride="${r1.id}"] button.ride-name`).click();
   check("…and Upcoming Rides shows it active, with until when, and no New OTP button (it is not needed)", (await A.page.locator(`tr.ride-detail-row[data-ride-detail="${r1.id}"] [data-otp-state="active"]`).count()) === 1
     && (await A.page.locator(`tr.ride-detail-row[data-ride-detail="${r1.id}"]`).innerText()).includes("works until")
-    && (await A.page.locator(`tr.ride-detail-row[data-ride-detail="${r1.id}"]`).getByRole("button", { name: "New OTP" }).count()) === 0 && (await btnNames(A.page.locator(`tr.ride-row[data-ride="${r1.id}"]`))) === "Ride confirmed|Reject ride");
+    && (await A.page.locator(`tr.ride-detail-row[data-ride-detail="${r1.id}"]`).getByRole("button", { name: "New OTP" }).count()) === 0 && (await A.page.locator(`tr.ride-row[data-ride="${r1.id}"] .ride-actions`).count()) === 0 && (await A.page.locator(`tr.ride-detail-row[data-ride-detail="${r1.id}"] [data-new-otp-link]`).count()) === 0);
 
   // Upcoming Rides: the From / To days, the sort toggle, and an expired ride (pickup time passed, never started)
   const r1row = await ride(r1.id);
@@ -1033,15 +1039,13 @@ try {
   const clash = await api(A.page, `/api/cabs/rides/${rC.id}/conflicts`, "GET");
   check("the conflicts for that ride: the busy driver and vehicle", clash.status === 200 && clash.body.drivers.includes(dr2.id) && clash.body.vehicles.includes(v2.id) && !clash.body.drivers.includes(dr1.id), JSON.stringify(clash.body));
   await go(A.page, "/cabs/admin/pending");
-  await A.page.locator(`article[data-ride="${rC.id}"]`).getByRole("button", { name: "Assign" }).click();
-  await A.page.locator("[role=dialog] [data-busy-note]").waitFor({ timeout: 10000 }).catch(() => {});
-  const optDisabled = (sel) => A.page.$eval(sel, (o) => o.disabled && o.textContent.trim()).catch(() => "");
-  check("the assign dialog marks and disables the busy driver and vehicle, with when (\"(Busy 3 Dec, 10:00 AM)\"), and offers Force assign",
-    /\(Busy .+\)$/.test(await optDisabled(`[role=dialog] select[name=driverId] option[value="${dr2.id}"]`))
-    && /\(Busy .+\)/.test(await optDisabled(`[role=dialog] select[name=vehicleId] option[value="${v2.id}"]`))
-    && (await A.page.locator("[role=dialog] [data-force-assign]").count()) === 1
-    && !(await optDisabled(`[role=dialog] select[name=driverId] option[value="${dr1.id}"]`)));
-  await A.page.locator("[role=dialog]").getByRole("button", { name: "Close" }).first().click();
+  const pC = A.page.locator(`tr.ride-row[data-ride="${rC.id}"]`);
+  const driverOpts = await pC.locator("[data-driver-select] option").evaluateAll((os) => os.map((o) => ({ id: o.value, off: o.disabled, text: o.textContent.trim() })));
+  await pC.locator("[data-driver-select]").selectOption(dr1.id);
+  const carOpt = await pC.locator(`[data-vehicle-select] option[value="${v2.id}"]`).evaluate((o) => ({ off: o.disabled, text: o.textContent.trim() }));
+  check("the Pending Requests row marks and disables the busy driver and vehicle, with when (\"(Busy 3 Dec, 10:00 AM)\"), leaves the free driver selectable, and offers Force assign",
+    driverOpts.some((o) => o.id === dr2.id && o.off && /\(Busy .+\)$/.test(o.text)) && driverOpts.some((o) => o.id === dr1.id && !o.off)
+    && carOpt.off && /\(Busy .+\)/.test(carOpt.text) && (await pC.locator("[data-force-toggle]").count()) === 1, JSON.stringify({ driverOpts, carOpt }));
   const rLater = (await api(S.page, "/api/cabs/rides", "POST", { pickup: "ZZC Later Office", dropoff: "ZZC Later Station", scheduledFor: istSlot(3, 13) })).body;
   check("4 hours later the same driver and vehicle are free", (await api(A.page, `/api/cabs/rides/${rLater.id}/assign`, "POST", { driverId: dr2.id, vehicleId: v2.id })).status === 200);
 
