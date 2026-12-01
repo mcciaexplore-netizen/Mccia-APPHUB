@@ -449,6 +449,9 @@ try {
   check("Upcoming Rides: an assigned ride whose pickup time has passed is Expired: a grey row with a badge, the date struck through, and last in the list",
     (await expRow.getAttribute("data-expired")) === "true" && (await expRow.locator("[data-expired-badge]").count()) === 1 && (await expRow.locator(".ride-when").evaluate((e) => getComputedStyle(e).textDecorationLine)) === "line-through"
     && (await A.page.locator("tr.ride-row").last().getAttribute("data-ride")) === r1.id);
+  check("Upcoming Rides: an expired ride shows no action buttons at all (no Cancel); a ride that has not expired still has its Cancel",
+    (await expRow.locator("td.ride-actions button").count()) === 0 && (await expRow.locator("[data-cancel-ride]").count()) === 0
+    && (await A.page.locator("tr.ride-row:not([data-expired]) [data-cancel-ride]").count()) === (await A.page.locator("tr.ride-row:not([data-expired])").count()));
   await sql`update cab_rides set scheduled_for = ${r1row.scheduled_for} where id = ${r1.id}`;
 
   // The Driver drop-down on All Trips: an assigned ride changes driver at once; a pending one takes a driver and a car, then the green tick

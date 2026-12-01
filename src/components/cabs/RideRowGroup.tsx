@@ -32,7 +32,8 @@ function Item({ label, wide, children }: { label: string; wide?: boolean; childr
 /**
  * One ride in the admins' table: its line, and (while its name is pressed open) its details underneath. Three tables use it:
  *   "upcoming"  Upcoming Rides: assigned rides. The driver is plain text (no drop-down), the Status says Assigned or Expired, and the one button is a red
- *               Cancel (cancels the ride, with a reason the rider is told; the driver and the vehicle are free again).
+ *               Cancel (cancels the ride, with a reason the rider is told; the driver and the vehicle are free again), and an expired ride (its pickup time
+ *               has passed) has none: no action buttons at all.
  *   "pending"   Pending Requests: rides waiting for a driver. A Driver drop-down and a Vehicle drop-down side by side, both there from the start (the
  *               vehicles are not narrowed by the driver); the Actions are a green Assign (on once both are chosen) and a red Cancel.
  *   "trips"     All Trips: every ride, with its Status and the green tick / red X (below).
@@ -201,8 +202,10 @@ export function RideRowGroup({ ride: r, open, onToggle, onReject, variant, cols,
         {readOnly && <td data-status-cell>{r.expired ? <span className="ride-state-badge" data-expired-badge>Expired</span> : <StatusBadge status={r.status} />}</td>}
         {readOnly && (
           <td className="ride-actions"><div className="flex justify-end">
-            <button type="button" className="ride-btn ride-btn-cancel" disabled={saving} onClick={() => onReject(r)} data-cancel-ride
-              title="Cancel this ride, with a reason the rider is told; the driver and the vehicle are free again"><X size={14} aria-hidden /> Cancel</button>
+            {!r.expired && (
+              <button type="button" className="ride-btn ride-btn-cancel" disabled={saving} onClick={() => onReject(r)} data-cancel-ride
+                title="Cancel this ride, with a reason the rider is told; the driver and the vehicle are free again"><X size={14} aria-hidden /> Cancel</button>
+            )}
           </div></td>
         )}
         {queue && (

@@ -16,7 +16,7 @@ export type { OtpState, QueueRide } from "./RideRowGroup";
  * The admins' ride tables, compact: one line a ride. Pressing the name opens that ride's full details in a row below it (one at a time), and the name
  * column stays put while a narrow screen scrolls the table sideways. Three tables:
  *   "upcoming"  Upcoming Rides (assigned rides): Name | Date & Time | Location | Return | Driver | Status | Actions. The driver is plain text and the one
- *               button is a red Cancel.
+ *               button is a red Cancel, on a ride that has not expired (an expired ride has no buttons).
  *   "pending"   Pending Requests (rides waiting for a driver): Name | Date & Time | Location | Return | Driver | Vehicle | Actions. A Driver drop-down and a
  *               Vehicle drop-down, both there from the start, and a green Assign and a red Cancel.
  *   "trips"     All Trips (every ride): Name | Date & Time | Location | Return | Driver | Status | Actions (the green tick and the red X).
