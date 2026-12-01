@@ -4,7 +4,7 @@
  *
  * Where a person may punch from: anywhere. Every check-in and check-out is tagged with where it was made:
  *   - in_office: the request's IP (set by Vercel, so the visitor cannot fake it) is one of the office IPs in Settings, or the phone's reported
- *     position is within the office radius (200 m by default);
+ *     position is within the office radius (300 m by default), allowing for the reading's own accuracy (see gpsInOffice);
  *   - remote: anywhere else.
  * The phone's position is required, except on the office network (which alone proves the office): without either the punch is refused
  * with LOCATION_REQUIRED. The position is recorded whenever the browser gives it, with its distance from the office, even on the office
@@ -73,21 +73,40 @@ export function ipAllowed(ip: string | null | undefined, entries: readonly strin
   return false;
 }
 
+/** A reading less accurate than this (in metres) never places a punch in the office by itself: only the office network can. */
+export const LOW_ACCURACY_M = 200;
+/** How much of a reading's accuracy is allowed for: half of it, at most 100 m. */
+export const accuracyBuffer = (accuracy: number | null | undefined) => (accuracy != null && Number.isFinite(accuracy) && accuracy > 0 ? Math.min(accuracy / 2, 100) : 0);
+
+/**
+ * Whether a position is in the office. Phones differ: the same desk can read 15 m or 180 m out. So a reading counts when its distance
+ * less a buffer for its accuracy (half the accuracy, at most 100 m) is within the radius; a reading worse than LOW_ACCURACY_M (200 m)
+ * never counts (the office network still can).
+ */
+export function gpsInOffice(p: Position, distanceM: number, radiusM: number): boolean {
+  const acc = p.accuracy != null && Number.isFinite(p.accuracy) ? p.accuracy : null;
+  if (acc != null && acc > LOW_ACCURACY_M) return false;
+  return distanceM - accuracyBuffer(acc) <= radiusM;
+}
+
 export type PlaceTag = "in_office" | "remote";
-export type PunchSpot = { method: "ip" | "gps"; place: PlaceTag; distanceM: number | null };
+/** `lowAccuracy`: remote only because the reading was too vague to tell (worse than LOW_ACCURACY_M), said in the message. */
+export type PunchSpot = { method: "ip" | "gps"; place: PlaceTag; distanceM: number | null; lowAccuracy?: boolean };
 export type PunchPlace = ({ ok: true } & PunchSpot) | { ok: false; error: string };
 
 /**
- * Where a punch is made (see the header), or the refusal when there is no position and no office network. Within the radius is "gps" even on
- * the office network (the position is preferred); outside it, the office network still makes it in_office ("ip").
+ * Where a punch is made (see the header), or the refusal when there is no position and no office network. Within the radius (allowing for
+ * accuracy) is "gps" even on the office network (the position is preferred); otherwise the office network still makes it in_office ("ip").
+ * A reading too vague to place (worse than 200 m) off the office network is remote, flagged lowAccuracy when it could have been the office.
  */
 export function punchPlace(input: { ip: string | null; position: Position | null; settings: AttSettings }, verb: "check in" | "check out" = "check in"): PunchPlace {
   const p = input.position && validPosition(input.position) ? input.position : null;
   const distanceM = p ? Math.round(distanceMeters(p, input.settings.office)) : null;
-  if (p && distanceM! <= input.settings.office.radiusM) return { ok: true, method: "gps", place: "in_office", distanceM };
+  if (p && gpsInOffice(p, distanceM!, input.settings.office.radiusM)) return { ok: true, method: "gps", place: "in_office", distanceM };
   if (ipAllowed(input.ip, input.settings.officeIps)) return { ok: true, method: "ip", place: "in_office", distanceM };
   if (!p) return { ok: false, error: locationRequired(verb) };
-  return { ok: true, method: "gps", place: "remote", distanceM };
+  const lowAccuracy = p.accuracy != null && Number.isFinite(p.accuracy) && p.accuracy > LOW_ACCURACY_M && distanceM! - 100 <= input.settings.office.radiusM;
+  return { ok: true, method: "gps", place: "remote", distanceM, ...(lowAccuracy ? { lowAccuracy: true } : {}) };
 }
 
 export type CheckInDecision = ({ ok: true; isWfh: boolean; isExtraWork: boolean } & PunchSpot) | { ok: false; error: string };

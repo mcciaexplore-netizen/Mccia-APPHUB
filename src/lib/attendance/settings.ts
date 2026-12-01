@@ -32,7 +32,7 @@ export type AttSettings = {
 };
 
 export const DEFAULT_SETTINGS: AttSettings = {
-  office: { name: "MCCIA Trade Tower, SB Road, Pune", lat: 18.5355973, lng: 73.8297353, radiusM: 200 },
+  office: { name: "MCCIA Trade Tower, SB Road, Pune", lat: 18.5355973, lng: 73.8297353, radiusM: 300 },
   officeIps: [],
   regularizationWindowDays: 31,
   offSaturdays: [2, 4],

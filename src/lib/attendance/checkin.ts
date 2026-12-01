@@ -104,8 +104,12 @@ export async function todayCard(userId: string): Promise<TodayCard> {
 }
 
 /** "at the office", "on the office network", or "remotely (2.3 km from the office)", for the toast. */
-const where = (d: { method: "ip" | "gps"; place: PlaceTag; distanceM: number | null }) =>
-  d.place === "in_office" ? (d.method === "ip" ? "on the office network" : "at the office") : `remotely${d.distanceM != null ? ` (${formatDistance(d.distanceM)} from the office)` : ""}`;
+const where = (d: { method: "ip" | "gps"; place: PlaceTag; distanceM: number | null; lowAccuracy?: boolean }) =>
+  d.place === "in_office"
+    ? (d.method === "ip" ? "on the office network" : "at the office")
+    : `remotely${d.distanceM != null ? ` (${formatDistance(d.distanceM)} from the office)` : ""}${d.lowAccuracy ? ": low GPS accuracy, so the office could not be confirmed" : ""}`;
+/** " · GPS accuracy: 15 m" after the message, when the phone gave one (helps sort out "why does it say Remote?"). */
+const accuracyNote = (p: Position | null) => (p?.accuracy != null && Number.isFinite(p.accuracy) ? ` · GPS accuracy: ${Math.round(p.accuracy)} m` : "");
 
 const cleanPosition = (p: unknown): Position | null => (validPosition(p) ? { lat: Number(p.lat), lng: Number(p.lng), accuracy: Number.isFinite(p.accuracy) ? Number(p.accuracy) : null } : null);
 
@@ -144,7 +148,7 @@ export async function checkIn(userId: string, input: { ip: string | null; positi
     .onConflictDoNothing()
     .returning({ id: attendance.id });
   if (!inserted.length) throw new AttError("You have already checked in today. There is one check-in and one check-out per day.");
-  return { message: `Checked in ${where(d)}${d.isWfh ? " (WFH)" : ""}${late ? " (late)" : ""}${d.isExtraWork ? ", as extra work" : ""}.` };
+  return { message: `Checked in ${where(d)}${d.isWfh ? " (WFH)" : ""}${late ? " (late)" : ""}${d.isExtraWork ? ", as extra work" : ""}.${accuracyNote(position)}` };
 }
 
 export async function checkOut(userId: string, input: { ip: string | null; position: unknown }): Promise<{ message: string }> {
@@ -191,5 +195,5 @@ export async function checkOut(userId: string, input: { ip: string | null; posit
     .where(and(eq(attendance.id, r.id), isNull(attendance.checkOutTime)))
     .returning({ id: attendance.id });
   if (!done.length) throw new AttError("You have already checked out today.");
-  return { message: `Checked out ${where(d)}. ${fig.hoursWorked} hours today${fig.isEarlyOut ? " (early out)" : ""}.` };
+  return { message: `Checked out ${where(d)}. ${fig.hoursWorked} hours today${fig.isEarlyOut ? " (early out)" : ""}.${accuracyNote(position)}` };
 }

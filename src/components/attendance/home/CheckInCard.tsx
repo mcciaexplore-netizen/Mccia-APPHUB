@@ -18,16 +18,92 @@ import { useOnline } from "../pwa/AttPwa";
 type Fix = { lat: number; lng: number; accuracy: number };
 type Loc = { state: "unknown" | "prompt" | "granted" | "denied" | "unavailable"; accuracy?: number };
 
-/** Asks the browser where it is (10 s at most). A position is required to punch, except on the office network (the server decides). */
+/**
+ * The last good position, kept on this device for 5 minutes (localStorage "att_last_location": lat, lng, accuracy, timestamp), so a
+ * check-out soon after opening the app, or a retry, does not ask the phone again. Only a reading good enough to place the punch is kept.
+ */
+const LAST_LOCATION = "att_last_location";
+const FRESH_MS = 5 * 60_000;
+const GOOD_ENOUGH_M = 50;
+const KEEP_IF_BETTER_THAN_M = 200;
+
+function cachedFix(): Fix | null {
+  try {
+    const c = JSON.parse(localStorage.getItem(LAST_LOCATION) ?? "null") as { lat: number; lng: number; accuracy: number; timestamp: number } | null;
+    if (!c || !Number.isFinite(c.lat) || !Number.isFinite(c.lng) || Date.now() - c.timestamp > FRESH_MS || c.accuracy > KEEP_IF_BETTER_THAN_M) return null;
+    return { lat: c.lat, lng: c.lng, accuracy: c.accuracy };
+  } catch {
+    return null;
+  }
+}
+function keepFix(f: Fix) {
+  try {
+    if (f.accuracy <= KEEP_IF_BETTER_THAN_M) localStorage.setItem(LAST_LOCATION, JSON.stringify({ ...f, timestamp: Date.now() }));
+  } catch {
+    // private window: nothing kept
+  }
+}
+
+/**
+ * Where the phone is, for a punch (always from a tap, which iPhones need before they show the permission prompt). A position under 5
+ * minutes old is reused. Otherwise the phone is watched for up to 10 seconds in high-accuracy mode: the first reading better than 50 m is
+ * taken at once; else the best of up to three. A position is required to punch, except on the office network (the server decides).
+ */
 function locate(): Promise<{ fix: Fix | null; state: Loc["state"] }> {
   return new Promise((resolve) => {
+    const cached = cachedFix();
+    if (cached) return resolve({ fix: cached, state: "granted" });
     if (typeof navigator === "undefined" || !navigator.geolocation) return resolve({ fix: null, state: "unavailable" });
-    navigator.geolocation.getCurrentPosition(
-      (p) => resolve({ fix: { lat: p.coords.latitude, lng: p.coords.longitude, accuracy: p.coords.accuracy }, state: "granted" }),
-      (e) => resolve({ fix: null, state: e.code === e.PERMISSION_DENIED ? "denied" : "unavailable" }),
-      { enableHighAccuracy: true, timeout: 10_000, maximumAge: 30_000 },
+    let best: Fix | null = null;
+    let readings = 0;
+    let done = false;
+    let watch: number | null = null;
+    const finish = (state: Loc["state"]) => {
+      if (done) return;
+      done = true;
+      if (watch !== null) navigator.geolocation.clearWatch(watch);
+      clearTimeout(timer);
+      if (best) keepFix(best);
+      resolve({ fix: best, state: best ? "granted" : state });
+    };
+    const timer = setTimeout(() => finish("unavailable"), 10_000);
+    watch = navigator.geolocation.watchPosition(
+      (p) => {
+        const f = { lat: p.coords.latitude, lng: p.coords.longitude, accuracy: p.coords.accuracy };
+        readings += 1;
+        if (!best || f.accuracy < best.accuracy) best = f;
+        if (f.accuracy < GOOD_ENOUGH_M || readings >= 3) finish("granted");
+      },
+      (e) => {
+        if (e.code === e.PERMISSION_DENIED) finish("denied");
+        // a timed-out attempt: keep watching until our own 10 seconds are up
+      },
+      { enableHighAccuracy: true, timeout: 10_000, maximumAge: 60_000 },
     );
   });
+}
+
+/** Asked once on this device before the phone's own location prompt, so people know why it is asked. */
+const EXPLAINED = "att_location_explained";
+const wasExplained = () => {
+  try {
+    return localStorage.getItem(EXPLAINED) === "1";
+  } catch {
+    return true;
+  }
+};
+const isIos = () => typeof navigator !== "undefined" && /iPhone|iPad|iPod/.test(navigator.userAgent);
+
+/** What the accuracy of the last reading means, for the line under the button: green when good, amber when vague, and why it might be vague. */
+function accuracyHint(acc: number): { text: string; tone: string } {
+  if (acc > 500) {
+    return isIos()
+      ? { text: `GPS accuracy: ${acc} m. GPS accuracy is low. Make sure Location Services and Precise Location are on for this app, and that you are not in Low Power Mode.`, tone: "text-[#b45309]" }
+      : { text: `GPS accuracy: ${acc} m. Please allow precise location for accurate check-in: Settings → Location → App permissions → Chrome → Use precise location.`, tone: "text-[#b45309]" };
+  }
+  if (acc > 300) return { text: `GPS accuracy: ${acc} m. GPS accuracy is low. Make sure location services are on and you are not in low power mode.`, tone: "text-[#b45309]" };
+  if (acc > GOOD_ENOUGH_M) return { text: `GPS accuracy: ${acc} m. Near a window or outside it improves.`, tone: "text-[#b45309]" };
+  return { text: `GPS accuracy: ${acc} m.`, tone: "text-[var(--att-primary-2)]" };
 }
 
 // ── Offline queue ─────────────────────────────────────────────────────────
@@ -105,6 +181,8 @@ export function CheckInCard({ card, userId }: { card: TodayCard; userId: string 
   const [saving, startSaving] = useTransition();
   const [locating, setLocating] = useState(false);
   const [asking, setAsking] = useState(false);
+  /** The punch waiting for the one-time "why we ask for your location" note (before the phone's first prompt). */
+  const [explain, setExplain] = useState<"in" | "out" | null>(null);
   const [loc, setLoc] = useState<Loc>({ state: "unknown" });
   /** What was just tapped, shown until the page's data catches up (optimistic). */
   const [local, setLocal] = useState<{ kind: "in" | "out"; at: number } | null>(null);
@@ -168,7 +246,12 @@ export function CheckInCard({ card, userId }: { card: TodayCard; userId: string 
     }
   };
 
-  const punch = (kind: "in" | "out") => {
+  const punch = (kind: "in" | "out", explained = false) => {
+    // The phone has not been asked yet on this device: say why first (its own prompt follows from this tap).
+    if (!explained && loc.state === "prompt" && !wasExplained()) {
+      setExplain(kind);
+      return;
+    }
     setLocal({ kind, at: Date.now() });
     if (!navigator.onLine) {
       writeQueue({ kind, userId, savedAt: Date.now() });
@@ -215,17 +298,19 @@ export function CheckInCard({ card, userId }: { card: TodayCard; userId: string 
     server?.isExtraWork && <Badge key="x" tone="purple">Extra work</Badge>,
   ].filter(Boolean);
 
+  const accHint = loc.accuracy != null ? accuracyHint(loc.accuracy) : null;
   const locHint = done
     ? null
     : loc.state === "denied"
-      ? LOCATION_REQUIRED
+      ? `${LOCATION_REQUIRED} ${isIos() ? "On iPhone: Settings → Privacy & Security → Location Services → Safari Websites (or this app) → While Using." : "On Android: tap the lock icon by the address, or Settings → Apps → Chrome → Permissions → Location → Allow."}`
       : loc.state === "unavailable"
         ? "Your location could not be found. Turn on location (GPS) and try again. On the office Wi-Fi you can still check in."
-        : loc.accuracy != null
-          ? `Location found (±${loc.accuracy} m)${loc.accuracy > 100 ? ": low accuracy, try near a window" : ""}.`
+        : accHint
+          ? accHint.text
           : loc.state === "prompt"
             ? "You will be asked for your location: it is needed to check in and out, and recorded with each."
             : null;
+  const hintTone = loc.state === "denied" || loc.state === "unavailable" ? "text-[#b45309]" : accHint ? accHint.tone : "text-gray-500";
 
   return (
     <section className="att-card att-checkin">
@@ -323,7 +408,7 @@ export function CheckInCard({ card, userId }: { card: TodayCard; userId: string 
             </button>
           )}
           {locHint && !queued && (
-            <p className={`flex items-start gap-1.5 text-xs lg:max-w-[16rem] lg:text-right ${loc.state === "denied" || loc.state === "unavailable" ? "text-[#b45309]" : "text-gray-500"}`}>
+            <p className={`flex items-start gap-1.5 text-xs lg:max-w-[16rem] lg:text-right ${hintTone}`} data-testid="location-hint">
               <MapPin size={13} className="mt-px shrink-0" aria-hidden /> {locHint}
             </p>
           )}
@@ -339,6 +424,34 @@ export function CheckInCard({ card, userId }: { card: TodayCard; userId: string 
               : `Check in from anywhere. Allow your location when asked: it is recorded, and within ${card.officeRadiusM} m of the office (or on the office Wi-Fi) counts as in office.`}
       </p>
       {asking && <EarlyDialog approver={card.approver} onClose={() => setAsking(false)} />}
+      {explain && (
+        <Modal title="Allow your location" onClose={() => setExplain(null)}>
+          <p className="text-sm text-gray-600">
+            MCCIA People records where you check in and out: within {card.officeRadiusM} m of the office (or on the office Wi-Fi) counts as in office. Your
+            phone will now ask for your location. Choose <b>Allow</b> (on iPhone: <b>Allow While Using App</b>; on Android: keep <b>Precise</b> on) so it does not
+            ask every time.
+          </p>
+          <div className="mt-5 flex justify-end gap-2">
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => setExplain(null)}>Not now</button>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={() => {
+                try {
+                  localStorage.setItem(EXPLAINED, "1");
+                } catch {
+                  // private window
+                }
+                const kind = explain;
+                setExplain(null);
+                punch(kind, true);
+              }}
+            >
+              Allow location and {explain === "in" ? "check in" : "check out"}
+            </button>
+          </div>
+        </Modal>
+      )}
     </section>
   );
 }

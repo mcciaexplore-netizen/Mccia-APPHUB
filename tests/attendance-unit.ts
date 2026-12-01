@@ -55,8 +55,8 @@ export function attendanceUnit(eq: Eq): void {
 
   // ── Settings ────────────────────────────────────────────────────────────
   const dflt = parseSettings({});
-  eq("att settings: empty row gives the defaults (MCCIA Trade Tower 18.5355973, 73.8297353, 200 m; 31-day window; 2nd and 4th Saturdays off; 90-day comp-off)", dflt, DEFAULT_SETTINGS);
-  eq("att settings: the default office is MCCIA Trade Tower, SB Road at 18.5355973, 73.8297353 with a 200 m radius", DEFAULT_SETTINGS.office, { name: "MCCIA Trade Tower, SB Road, Pune", lat: 18.5355973, lng: 73.8297353, radiusM: 200 });
+  eq("att settings: empty row gives the defaults (MCCIA Trade Tower 18.5355973, 73.8297353, 300 m; 31-day window; 2nd and 4th Saturdays off; 90-day comp-off)", dflt, DEFAULT_SETTINGS);
+  eq("att settings: the default office is MCCIA Trade Tower, SB Road at 18.5355973, 73.8297353 with a 300 m radius", DEFAULT_SETTINGS.office, { name: "MCCIA Trade Tower, SB Road, Pune", lat: 18.5355973, lng: 73.8297353, radiusM: 300 });
   // The row scripts/update-attendance-office-location.sql leaves on an empty row; radiusM must win over a stale hand-written "radius".
   const afterSql = parseSettings({ office: { name: "MCCIA Trade Tower, SB Road, Pune", lat: 18.5355973, lng: 73.8297353, radiusM: 200 }, allowedIps: ["49.248.67.194"] });
   eq("att settings: the row the location script writes is read as the new office, 200 m, with that IP as an office IP", [afterSql.office, afterSql.officeIps], [{ name: "MCCIA Trade Tower, SB Road, Pune", lat: 18.5355973, lng: 73.8297353, radiusM: 200 }, ["49.248.67.194"]]);
@@ -96,17 +96,25 @@ export function attendanceUnit(eq: Eq): void {
   // ── Check-in rules ──────────────────────────────────────────────────────
   const office = DEFAULT_SETTINGS.office;
   const near = { lat: office.lat + 100 / 111_320, lng: office.lng };
-  const far = { lat: office.lat + 250 / 111_320, lng: office.lng };
-  eq("att checkin: distance ~100 m and ~250 m north of the office", [Math.round(C.distanceMeters(office, near)), Math.round(C.distanceMeters(office, far))], [100, 250]);
-  eq("att checkin: geofence: 100 m in, 250 m out, no position out", [C.withinGeofence(near, office), C.withinGeofence(far, office), C.withinGeofence(null, office)], [true, false, false]);
+  const far = { lat: office.lat + 350 / 111_320, lng: office.lng };
+  eq("att checkin: distance ~100 m and ~350 m north of the office", [Math.round(C.distanceMeters(office, near)), Math.round(C.distanceMeters(office, far))], [100, 350]);
+  eq("att checkin: geofence (300 m): 100 m in, 350 m out, no position out", [C.withinGeofence(near, office), C.withinGeofence(far, office), C.withinGeofence(null, office)], [true, false, false]);
   eq("att checkin: IP exact, IPv4 range, IPv4-mapped IPv6, outside", [C.ipAllowed("203.0.113.10", ["203.0.113.10"]), C.ipAllowed("203.0.113.14", ["203.0.113.0/28"]), C.ipAllowed("203.0.113.16", ["203.0.113.0/28"]), C.ipAllowed("::ffff:203.0.113.10", ["203.0.113.10"]), C.ipAllowed(null, ["203.0.113.10"]), C.ipAllowed("1.1.1.1", [])], [true, true, false, true, false, false]);
 
   const s = { ...DEFAULT_SETTINGS, officeIps: ["203.0.113.10"] };
   const ci = (o: Partial<Parameters<typeof C.decideCheckIn>[0]>) => C.decideCheckIn({ alreadyCheckedIn: false, leaveToday: null, kind: "working", wfhApproved: false, ip: null, position: null, settings: s, ...o });
   const far2k = { lat: office.lat + 2300 / 111_320, lng: office.lng };
-  eq("att checkin: within 200 m is in office (gps), with the distance", ci({ position: near }), { ok: true, method: "gps", place: "in_office", distanceM: 100, isWfh: false, isExtraWork: false });
+  eq("att checkin: within 300 m is in office (gps), with the distance", ci({ position: near }), { ok: true, method: "gps", place: "in_office", distanceM: 100, isWfh: false, isExtraWork: false });
   eq("att checkin: anywhere is allowed: 2.3 km away is remote", ci({ position: far2k }), { ok: true, method: "gps", place: "remote", distanceM: 2297, isWfh: false, isExtraWork: false });
-  eq("att checkin: just outside the radius (250 m) is remote", ci({ position: far, ip: "8.8.8.8" }), { ok: true, method: "gps", place: "remote", distanceM: 250, isWfh: false, isExtraWork: false });
+  eq("att checkin: just outside the radius (350 m) is remote", ci({ position: far, ip: "8.8.8.8" }), { ok: true, method: "gps", place: "remote", distanceM: 350, isWfh: false, isExtraWork: false });
+  // GPS accuracy: the distance less half the accuracy (at most 100 m) must be within the radius; worse than 200 m never counts by GPS.
+  const fixAt = (m: number, accuracy: number) => ({ lat: office.lat + m / 111_320, lng: office.lng, accuracy });
+  eq("att checkin: accuracy buffer: 340 m ±120 m is in office (340 - 60 = 280); ±20 m is remote (340 - 10 = 330)",
+    [(ci({ position: fixAt(340, 120) }) as { place: string }).place, (ci({ position: fixAt(340, 20) }) as { place: string }).place], ["in_office", "remote"]);
+  eq("att checkin: the buffer is at most 100 m: 450 m ±200 m is remote (450 - 100 = 350)", (ci({ position: fixAt(450, 200) }) as { place: string }).place, "remote");
+  eq("att checkin: a reading worse than 200 m never counts by GPS: 50 m ±250 m is remote, flagged low accuracy; on the office network it is in office (ip)",
+    [ci({ position: fixAt(50, 250) }), ci({ position: fixAt(50, 250), ip: "203.0.113.10" })].map((d) => d.ok && [d.place, d.method, !!d.lowAccuracy]), [["remote", "gps", true], ["in_office", "ip", false]]);
+  eq("att checkin: low accuracy far away (5 km ±300 m) is plain remote, not flagged", !!(ci({ position: fixAt(5000, 300) }) as { lowAccuracy?: boolean }).lowAccuracy, false);
   eq("att checkin: no position and not the office network is refused with the exact message", ci({ ip: "8.8.8.8" }), { ok: false, error: "Location access is required to check in. Please allow location in your browser settings." });
   eq("att checkin: office network without a position is in office (ip)", ci({ ip: "203.0.113.10" }), { ok: true, method: "ip", place: "in_office", distanceM: null, isWfh: false, isExtraWork: false });
   eq("att checkin: office network with a far position is still in office (ip), distance kept", ci({ ip: "203.0.113.10", position: far2k }), { ok: true, method: "ip", place: "in_office", distanceM: 2297, isWfh: false, isExtraWork: false });
@@ -114,7 +122,7 @@ export function attendanceUnit(eq: Eq): void {
   eq("att checkin: remote with WFH approved is WFH; in office with WFH approved is not", [ci({ position: far2k, wfhApproved: true }), ci({ position: near, wfhApproved: true })].map((d) => d.ok && d.isWfh), [true, false]);
   eq("att checkin: an invalid position counts as none", ci({ position: { lat: 200, lng: 0 } }).ok, false);
   eq("att checkin: refused before 8:00 AM (1:29 AM, 7:59 AM), open from 8:00 AM", [ci({ nowMin: 89 }).ok, ci({ nowMin: 479 }).ok, ci({ nowMin: 480, position: { lat: office.lat, lng: office.lng, accuracy: 10 } }).ok, (ci({ nowMin: 89 }) as { error: string }).error], [false, false, true, C.CHECKIN_TOO_EARLY]);
-  eq("att checkin: the radius comes from Settings (300 m makes 250 m in office)", (C.decideCheckIn({ alreadyCheckedIn: false, leaveToday: null, kind: "working", wfhApproved: false, ip: null, position: far, settings: { ...s, office: { ...s.office, radiusM: 300 } } }) as { place: string }).place, "in_office");
+  eq("att checkin: the radius comes from Settings (400 m makes 350 m in office)", (C.decideCheckIn({ alreadyCheckedIn: false, leaveToday: null, kind: "working", wfhApproved: false, ip: null, position: far, settings: { ...s, office: { ...s.office, radiusM: 400 } } }) as { place: string }).place, "in_office");
   eq("att checkin: a holiday or weekly off is extra work", [ci({ kind: "holiday", position: near }), ci({ kind: "weekly_off", ip: "203.0.113.10" })].map((d) => d.ok && d.isExtraWork), [true, true]);
   eq("att checkin: cannot check in twice", ci({ alreadyCheckedIn: true, position: near }).ok, false);
   eq("att checkin: cannot check in on full-day leave; can with half-day leave", [ci({ leaveToday: "none", position: near }).ok, ci({ leaveToday: "first", position: near }).ok], [false, true]);
