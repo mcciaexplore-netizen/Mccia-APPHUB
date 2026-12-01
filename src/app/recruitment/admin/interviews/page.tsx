@@ -1,7 +1,8 @@
 import Link from "next/link";
 import { InterviewButtons } from "@/components/recruitment/CandidateActions";
 import { ScheduleButton } from "@/components/recruitment/ToolbarButtons";
-import { Badge, PageTitle, dateTimeIST } from "@/components/recruitment/ui";
+import { Badge, MeetingBadge, PageTitle, dateTimeIST } from "@/components/recruitment/ui";
+import { googleCalendarConfigured } from "@/lib/recruitment/google-calendar";
 import { requireRecruiter } from "@/lib/recruitment/dal";
 import { listInterviews, type InterviewRow } from "@/lib/recruitment/interviews";
 import { INTERVIEW_STATUS_LABEL, REC_INTERVIEW_STATUSES } from "@/lib/recruitment/rec.manifest";
@@ -37,7 +38,7 @@ export default async function Interviews({ searchParams }: { searchParams: Promi
   const shift = (days: number) => istDay(new Date(weekStart.getTime() + days * 86_400_000 + 3600_000));
   return (
     <div className="page-enter space-y-5">
-      <PageTitle title="Interviews" actions={<><Link className={tabs("list")} href="?view=list">List</Link><Link className={tabs("calendar")} href="?view=calendar">Calendar</Link><ScheduleButton templates={templates} /></>} />
+      <PageTitle title="Interviews" actions={<><Link className={tabs("list")} href="?view=list">List</Link><Link className={tabs("calendar")} href="?view=calendar">Calendar</Link><ScheduleButton templates={templates} googleMeet={googleCalendarConfigured()} /></>} />
       {view === "list" ? (
         <>
           <form className="glass flex flex-wrap items-end gap-3 p-4">
@@ -47,7 +48,7 @@ export default async function Interviews({ searchParams }: { searchParams: Promi
             <button className="btn btn-primary btn-sm">Filter</button>
           </form>
           <div className="table-wrap"><table>
-            <thead><tr><th>Candidate</th><th>Job</th><th>Round</th><th>Scheduled</th><th>Interviewer</th><th>Status</th><th className="text-right">Actions</th></tr></thead>
+            <thead><tr><th>Candidate</th><th>Job</th><th>Round</th><th>Scheduled</th><th>Type</th><th>Interviewer</th><th>Status</th><th className="text-right">Actions</th></tr></thead>
             <tbody>
               {rows.map((i) => (
                 <tr key={i.id} className={istDay(i.scheduledAt) === today && i.status === "scheduled" ? "bg-blue-tint" : undefined} data-interview={i.id}>
@@ -55,12 +56,13 @@ export default async function Interviews({ searchParams }: { searchParams: Promi
                   <td>{i.jobTitle}</td>
                   <td>{i.roundNumber}. {i.roundName}</td>
                   <td className="whitespace-nowrap">{dateTimeIST(i.scheduledAt)}<span className="block text-xs text-subtle">{i.durationMinutes} min</span></td>
+                  <td><MeetingBadge compact type={i.meetingType} joinLink={i.status === "scheduled" ? i.joinLink : null} location={i.location} /></td>
                   <td>{i.interviewerName}</td>
                   <td><Badge tone={i.status === "completed" ? "green" : i.status === "scheduled" ? "blue" : "red"}>{INTERVIEW_STATUS_LABEL[i.status]}</Badge></td>
                   <td><InterviewButtons iv={{ id: i.id, roundName: i.roundName, candidateName: i.candidateName, status: i.status, hasFeedback: !!i.feedback }} candidate={{ id: i.candidateId, name: i.candidateName, jobTitle: i.jobTitle }} /></td>
                 </tr>
               ))}
-              {rows.length === 0 && <tr><td colSpan={7} className="text-subtle">No interviews{range.from ? " from today on" : ""}.</td></tr>}
+              {rows.length === 0 && <tr><td colSpan={8} className="text-subtle">No interviews{range.from ? " from today on" : ""}.</td></tr>}
             </tbody>
           </table></div>
         </>
@@ -90,7 +92,7 @@ function Calendar({ rows, weekStart, today, prev, next }: { rows: InterviewRow[]
               {list.map((i) => (
                 <Link key={i.id} href={`/recruitment/admin/candidates/${i.candidateId}?tab=interviews`}
                   className={`block rounded-[8px] px-2 py-1.5 text-xs ${i.status === "cancelled" ? "bg-alt text-subtle line-through" : "bg-blue-tint text-ink"}`}>
-                  <b>{timeOf(i.scheduledAt)}</b> {i.candidateName}<span className="block text-subtle">{i.roundName} · {i.interviewerName}</span>
+                  <b>{timeOf(i.scheduledAt)}</b> {i.candidateName}<span className="block text-subtle">{i.roundName} · {i.interviewerName} · {i.meetingType === "in_person" ? "In person" : i.meetingType === "google_meet" ? "Google Meet" : "Online"}</span>
                 </Link>
               ))}
             </section>

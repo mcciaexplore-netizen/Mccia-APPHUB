@@ -7,7 +7,7 @@ import { db, rowsOf } from "./db";
  * template is a subject and a body with {placeholders}: {candidate}, {job}, {department}, {date}, {reference}, {round}, {round_number},
  * {round_total}, {time}, {duration}, {interviewer}, {location}, {link}, {salary}, {joining}, {expires}. A line with a placeholder that has
  * no value for that email is left out (so an interview's "Location" or "Meeting link" line shows only when there is one). Lines starting
- * with "• " become a list; a line that is exactly [[button]] becomes the email's button (the offer link). The emails go out in MCCIA's
+ * with "• " become a list; a line that is exactly [[button]] becomes the email's button (the offer link); in the interview email [[button:join]] is "Join Google Meet" (online only) and [[button:calendar]] "Add to Calendar". The emails go out in MCCIA's
  * layout with the logo (email-layout.ts).
  */
 
@@ -77,6 +77,12 @@ Interview details:
 • Interviewer: {interviewer}
 • Location: {location}
 • Meeting link: {link}
+
+[[button:join]]
+
+[[button:calendar]]
+
+The calendar invitation is attached too.
 
 Please be available 5 minutes before the scheduled time.
 

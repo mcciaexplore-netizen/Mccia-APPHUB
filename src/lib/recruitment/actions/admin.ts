@@ -166,7 +166,7 @@ export async function scheduleInterviewAction(input: unknown): Promise<ActionRes
     const v = interviewInput.parse(input);
     await candidateFor(u, v.candidateId);
     if (!(await activePerson(v.interviewerId))) throw new RecError("Choose an interviewer from the App Hub's people.");
-    const id = await scheduleInterview(v, actorOf(u));
+    const id = await scheduleInterview(v, { ...actorOf(u), email: u.email });
     refresh("/recruitment/admin/interviews", "/recruitment/admin/pipeline", `/recruitment/admin/candidates/${v.candidateId}`);
     return { id };
   }, "Interview scheduled. The interviewer and the candidate were told.");

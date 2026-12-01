@@ -5,6 +5,9 @@ import { db, rowsOf } from "./db";
 import { hrAdmins, notify, recruitersFor, replyToAddress, sendMail, siteUrl } from "./host-adapter";
 import { fill, getEmailTemplates, type EmailKey } from "./settings";
 import { logActivity } from "./activity";
+import { icsAttachment } from "./ics";
+import type { EmailButton } from "./email-layout";
+import type { MailAttachment } from "@/lib/mail";
 
 /**
  * What Recruitment tells people: the hub's bell and email for staff (department managers, HR, interviewers), and the editable templates
@@ -26,12 +29,12 @@ const longDate = (iso: string) => new Date(`${iso}T00:00:00+05:30`).toLocaleDate
 export const referenceOf = (candidateId: string) => `REC-${candidateId.slice(0, 8).toUpperCase()}`;
 
 /** One candidate email from its template; recorded on the candidate's timeline. */
-export async function emailCandidate(c: Cand, key: EmailKey, values: Record<string, string | null | undefined>, button?: { label: string; url: string } | null): Promise<void> {
+export async function emailCandidate(c: Cand, key: EmailKey, values: Record<string, string | null | undefined>, button?: EmailButton | null, attachments?: MailAttachment[], buttons?: Record<string, EmailButton | null>): Promise<void> {
   try {
     const t = (await getEmailTemplates())[key];
     const all = { candidate: c.name, reply_to: replyToAddress(), reference: referenceOf(c.id), ...values };
     const subject = fill(t.subject, all);
-    const result = await sendMail(c.email, subject, fill(t.body, all), { button });
+    const result = await sendMail(c.email, subject, fill(t.body, all), { button, buttons, attachments });
     await logActivity({ candidateId: c.id, jobId: c.jobId, departmentId: c.departmentId, kind: "email",
       message: result === "sent" ? `Email sent: ${subject}` : `Email not sent (${result === "not_configured" ? "email is not set up" : "sending failed"}): ${subject}` });
   } catch {
@@ -77,27 +80,76 @@ This email went to the department's managers and the HR team.`;
   }
 }
 
-export async function interviewScheduled(
-  c: Cand, job: Job,
-  iv: { id: string; roundName: string; roundNumber: number; roundTotal: number; scheduledAt: Date; durationMinutes: number; location: string | null; meetingLink: string | null },
-  interviewer: { id: string; email: string; name: string },
-): Promise<void> {
+type IvInfo = {
+  id: string; roundName: string; roundNumber: number; roundTotal: number; scheduledAt: Date; durationMinutes: number;
+  meetingType: "google_meet" | "other" | "in_person"; location: string | null; joinLink: string | null;
+  /** The calendar file (ics.ts), attached to every email; "Add to Calendar" opens the Google event when there is one, else the same file. */
+  ics: string; calendarUrl: string | null;
+  /** Google Calendar has already invited the guests itself (its own email). */
+  googleInvited: boolean;
+};
+
+const TYPE_LABEL = { google_meet: "Google Meet", other: "Online", in_person: "In person" } as const;
+
+/**
+ * An interview was scheduled: the interviewer gets a bell, and the interviewer, the person who scheduled it (HR) and the candidate get an
+ * email. Every email has "Join Google Meet" (green, online interviews), "Add to Calendar", and the calendar file attached as a backup.
+ */
+export async function interviewScheduled(c: Cand, job: Job, iv: IvInfo, interviewer: { id: string; email: string; name: string }, hr: { email: string; name: string } | null = null): Promise<void> {
   const when = `${dateOf(iv.scheduledAt)}, ${timeOf(iv.scheduledAt)}`;
   const title = `Interview scheduled: ${c.name} for ${job.title} on ${when}`;
   const link = `/recruitment/admin/candidates/${c.id}?tab=interviews`;
   await notify([{ userId: interviewer.id, title, body: `${iv.roundName}, ${iv.durationMinutes} min`, link, key: `interview:${iv.id}:${iv.scheduledAt.getTime()}` }]);
-  const where = [iv.location, iv.meetingLink].filter(Boolean).join(" · ");
-  await sendMail(interviewer.email, title, `${iv.roundName} (round ${iv.roundNumber} of ${iv.roundTotal}) with ${c.name} for ${job.title} (${job.department}).
+  const attachments = [icsAttachment(iv.ics)];
+  const online = iv.meetingType !== "in_person";
+  const buttons = {
+    join: online && iv.joinLink ? { label: iv.meetingType === "google_meet" ? "Join Google Meet →" : "Join Meeting →", url: iv.joinLink, tone: "green" as const } : null,
+    calendar: iv.calendarUrl ? { label: "Add to Calendar", url: iv.calendarUrl } : null,
+  };
+  const where = online ? `• Meeting link: ${iv.joinLink ?? "to follow"}` : `• Location: ${iv.location ?? "to be confirmed"}`;
+  const staffText = `${iv.roundName} (round ${iv.roundNumber} of ${Math.max(iv.roundTotal, iv.roundNumber)}) with ${c.name} for ${job.title} (${job.department}).
 
 • When: ${when} (India time), ${iv.durationMinutes} minutes
-• Where: ${where}
+• Type: ${TYPE_LABEL[iv.meetingType]}
+• Interviewer: ${interviewer.name}
+${where}
 
-[[button]]`, { button: { label: "Open the candidate →", url: `${siteUrl()}${link}` } });
+[[button:join]]
+
+[[button:calendar]]
+
+${iv.googleInvited ? "Google Calendar has also sent you its invitation. " : ""}The calendar file is attached (interview.ics). The candidate's profile: ${siteUrl()}${link}`;
+  await sendMail(interviewer.email, title, staffText, { buttons, attachments });
+  if (hr) await sendMail(hr.email, title, staffText, { buttons, attachments });
   await emailCandidate(c, "interview_scheduled", {
     job: job.title, department: job.department, round: iv.roundName, round_number: String(iv.roundNumber), round_total: String(Math.max(iv.roundTotal, iv.roundNumber)),
     date: dateOf(iv.scheduledAt), time: `${timeOf(iv.scheduledAt)} (India time)`, duration: String(iv.durationMinutes), interviewer: interviewer.name,
-    location: iv.location, link: iv.meetingLink,
-  });
+    location: online ? null : iv.location, link: online ? iv.joinLink : null,
+  }, null, attachments, buttons);
+}
+
+/** An interview was cancelled: the interviewer and the candidate are told, with a cancellation file that removes it from their calendars. */
+export async function interviewCancelled(c: Cand, job: Job, iv: { id: string; roundName: string; scheduledAt: Date; ics: string }, interviewer: { id: string; email: string; name: string }): Promise<void> {
+  const when = `${dateOf(iv.scheduledAt)}, ${timeOf(iv.scheduledAt)}`;
+  const attachments = [icsAttachment(iv.ics, true)];
+  await notify([{ userId: interviewer.id, title: `Interview cancelled: ${c.name} for ${job.title} on ${when}`, link: `/recruitment/admin/candidates/${c.id}?tab=interviews`, key: `interview-cancel:${iv.id}` }]);
+  await sendMail(interviewer.email, `Interview cancelled: ${c.name} — ${job.title}`, `The ${iv.roundName} with ${c.name} for ${job.title} on ${when} (India time) has been cancelled.
+
+Opening the attached file (interview-cancelled.ics) removes it from your calendar.`, { attachments });
+  try {
+    const subject = `Interview cancelled — ${job.title} at MCCIA`;
+    const result = await sendMail(c.email, subject, `Dear ${c.name},
+
+Your ${iv.roundName} for the position of ${job.title} on ${when} (India time) has been cancelled. We will be in touch about a new time.
+
+Opening the attached file (interview-cancelled.ics) removes it from your calendar.
+
+Best regards,
+MCCIA HR Team`, { attachments });
+    await logActivity({ candidateId: c.id, jobId: c.jobId, departmentId: c.departmentId, kind: "email", message: result === "sent" ? `Email sent: ${subject}` : `Email not sent: ${subject}` });
+  } catch {
+    // never fails the action
+  }
 }
 
 export async function offerSent(c: Cand, job: Job, o: { salary: string; joining: string; expires: string; token: string }): Promise<void> {

@@ -5,7 +5,8 @@ import { escapeHtml } from "@/lib/mail";
  * the templates are written in, so every email also goes with a plain-text version:
  *   - a blank line starts a new paragraph;
  *   - lines starting with "• " (or "- ") become a list;
- *   - a line that is exactly [[button]] becomes a button to `button.url` (in the plain text: "label: url");
+ *   - a line that is exactly [[button]] becomes a button to `button.url` (in the plain text: "label: url"); [[button:join]],
+ *     [[button:calendar]] and so on become the buttons of `buttons` with that key (a line whose button is missing is left out);
  *   - web addresses become links.
  * Table-based with inline styles, which is what email programs (Outlook, Gmail) render reliably.
  */
@@ -14,7 +15,10 @@ const NAVY = "#2a6b7c";
 
 const linkify = (escaped: string) => escaped.replace(/(https?:\/\/[^\s<]+)/g, (u) => `<a href="${u}" style="color:${NAVY}">${u}</a>`);
 
-export function renderEmail(text: string, opts: { logoUrl: string | null; button?: { label: string; url: string } | null; footer?: string }): { html: string; text: string } {
+export type EmailButton = { label: string; url: string; tone?: "green" | "navy" };
+
+export function renderEmail(text: string, opts: { logoUrl: string | null; button?: EmailButton | null; buttons?: Record<string, EmailButton | null>; footer?: string }): { html: string; text: string } {
+  const pick = (key: string | undefined): EmailButton | null => (key ? (opts.buttons?.[key] ?? null) : (opts.button ?? Object.values(opts.buttons ?? {}).find(Boolean) ?? null));
   const blocks = text.replace(/\r/g, "").split(/\n{2,}/).map((b) => b.split("\n"));
   const parts: string[] = [];
   for (const lines of blocks) {
@@ -24,10 +28,13 @@ export function renderEmail(text: string, opts: { logoUrl: string | null; button
     const flushList = () => { if (list.length) parts.push(`<ul style="margin:0 0 14px;padding-left:22px;line-height:1.7">${list.map((l) => `<li>${linkify(escapeHtml(l))}</li>`).join("")}</ul>`); list = []; };
     for (const raw of lines) {
       const line = raw.trimEnd();
-      if (line.trim() === "[[button]]") {
+      const tag = /^\s*\[\[button(?::(\w+))?\]\]\s*$/.exec(line);
+      if (tag) {
         flushPara(); flushList();
-        if (opts.button) {
-          parts.push(`<p style="margin:6px 0 20px"><a href="${escapeHtml(opts.button.url)}" style="display:inline-block;background:${NAVY};color:#ffffff;text-decoration:none;font-weight:bold;padding:12px 22px;border-radius:8px">${escapeHtml(opts.button.label)}</a></p>`);
+        const b = pick(tag[1]);
+        if (b) {
+          const bg = b.tone === "green" ? "#16a34a" : NAVY;
+          parts.push(`<p style="margin:6px 0 16px"><a href="${escapeHtml(b.url)}" style="display:inline-block;background:${bg};color:#ffffff;text-decoration:none;font-weight:bold;font-size:16px;padding:13px 24px;border-radius:8px">${escapeHtml(b.label)}</a></p>`);
         }
         continue;
       }
@@ -47,6 +54,9 @@ export function renderEmail(text: string, opts: { logoUrl: string | null; button
 <tr><td style="padding:26px 28px 12px;font-family:Arial,Helvetica,sans-serif;font-size:15px;color:#0f172a">${parts.join("\n")}</td></tr>
 <tr><td style="padding:16px 28px 22px;border-top:1px solid #e2e8f0;font-family:Arial,Helvetica,sans-serif;font-size:12px;color:#64748b">${escapeHtml(footer)}</td></tr>
 </table></td></tr></table></body></html>`;
-  const plain = text.replace(/^\s*\[\[button\]\]\s*$/m, opts.button ? `${opts.button.label}: ${opts.button.url}` : "").replace(/\n{3,}/g, "\n\n").trim();
+  const plain = text
+    .replace(/^[ \t]*\[\[button(?::(\w+))?\]\][ \t]*$/gm, (_, key: string | undefined) => { const b = pick(key); return b ? `${b.label}: ${b.url}` : ""; })
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
   return { html, text: `${plain}\n\n--\n${footer}\n` };
 }

@@ -24,16 +24,20 @@ function getTransport(): Transport {
   return transport;
 }
 
+/** A file sent with an email (a calendar invitation, for instance). */
+export type MailAttachment = { filename: string; content: string | Buffer; contentType: string };
+
 /**
  * Sends one email from SMTP_FROM. Optional: `opts.text`, a plain-text version for mail apps that do not show HTML; `opts.replyTo`, where
- * replies go (without it they go back to SMTP_FROM).
+ * replies go (without it they go back to SMTP_FROM); `opts.attachments`, files sent with it.
  */
-export async function sendMail(to: string, subject: string, html: string, opts: { text?: string; replyTo?: string } = {}): Promise<MailResult> {
+export async function sendMail(to: string, subject: string, html: string, opts: { text?: string; replyTo?: string; attachments?: MailAttachment[] } = {}): Promise<MailResult> {
   if (!mailConfigured()) return "not_configured";
   try {
     await getTransport().sendMail({
       from: process.env.SMTP_FROM!.trim(), to, subject, html,
       ...(opts.text ? { text: opts.text } : {}), ...(opts.replyTo ? { replyTo: opts.replyTo } : {}),
+      ...(opts.attachments?.length ? { attachments: opts.attachments } : {}),
     });
     return "sent";
   } catch (e) {

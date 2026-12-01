@@ -74,10 +74,13 @@ export const interviewInput = z.object({
   scheduledAt: z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/, "Choose the date and time."),
   durationMinutes: z.coerce.number().int().refine((n) => [30, 45, 60, 90].includes(n), "Choose 30, 45, 60 or 90 minutes."),
   interviewerId: uuid,
+  meetingType: z.enum(["google_meet", "other", "in_person"]).default("in_person"),
   location: optional(200),
   meetingLink: z.string().trim().max(500).optional().nullable().transform((v) => (v ? v : null)).refine((v) => !v || /^https?:\/\/\S+$/i.test(v), "Enter the full meeting link (https://...)."),
   notes: optional(2000),
-}).refine((v) => v.location || v.meetingLink, { message: "Give a location or a meeting link.", path: ["location"] });
+})
+  .refine((v) => v.meetingType !== "in_person" || !!v.location, { message: "Give the location of the interview.", path: ["location"] })
+  .refine((v) => v.meetingType !== "other" || !!v.meetingLink, { message: "Paste the meeting link (Zoom, Teams or Meet).", path: ["meetingLink"] });
 
 export const feedbackInput = z.object({
   feedback: z.string().trim().min(1, "Write the feedback.").max(5000),

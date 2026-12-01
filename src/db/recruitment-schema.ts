@@ -22,6 +22,7 @@ export const recJobStatusEnum = pgEnum("rec_job_status", ["draft", "open", "clos
 export const recCandidateStatusEnum = pgEnum("rec_candidate_status", ["new", "screening", "shortlisted", "interview", "offer", "hired", "rejected"]);
 export const recInterviewStatusEnum = pgEnum("rec_interview_status", ["scheduled", "completed", "cancelled", "no_show"]);
 export const recInterviewOutcomeEnum = pgEnum("rec_interview_outcome", ["pass", "fail", "hold"]);
+export const recMeetingTypeEnum = pgEnum("rec_meeting_type", ["google_meet", "other", "in_person"]);
 export const recOfferStatusEnum = pgEnum("rec_offer_status", ["draft", "sent", "accepted", "rejected", "expired"]);
 
 export const recDepartments = pgTable(
@@ -158,8 +159,18 @@ export const recInterviews = pgTable(
     scheduledAt: timestamp("scheduled_at", { withTimezone: true }).notNull(),
     durationMinutes: integer("duration_minutes").notNull().default(60),
     interviewerId: uuid("interviewer_id").notNull(),
+    /** google_meet (google_meet_link, made by Google Calendar), other (meeting_link pasted by HR: Zoom, Teams, Meet) or in_person (location). */
+    meetingType: recMeetingTypeEnum("meeting_type").notNull().default("in_person"),
     location: text("location"),
     meetingLink: text("meeting_link"),
+    /** When Google Calendar is connected (GOOGLE_CALENDAR_*): the Meet link it made, its event id (to cancel it) and the event's page. */
+    googleMeetLink: text("google_meet_link"),
+    googleEventId: text("google_event_id"),
+    googleEventLink: text("google_event_link"),
+    /** The key in the interview's "Add to Calendar" link (/api/recruitment/interview/<token>/ics): candidates cannot sign in. */
+    calendarToken: text("calendar_token"),
+    /** Bumped on every change sent to calendars (the iCalendar SEQUENCE), so a cancellation replaces the event. */
+    calendarSequence: integer("calendar_sequence").notNull().default(0),
     notes: text("notes"),
     status: recInterviewStatusEnum("status").notNull().default("scheduled"),
     feedback: text("feedback"),
@@ -169,7 +180,12 @@ export const recInterviews = pgTable(
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
-  (t) => [index("rec_interviews_candidate_idx").on(t.candidateId), index("rec_interviews_scheduled_idx").on(t.scheduledAt), index("rec_interviews_interviewer_idx").on(t.interviewerId, t.scheduledAt)],
+  (t) => [
+    index("rec_interviews_candidate_idx").on(t.candidateId),
+    index("rec_interviews_scheduled_idx").on(t.scheduledAt),
+    index("rec_interviews_interviewer_idx").on(t.interviewerId, t.scheduledAt),
+    uniqueIndex("rec_interviews_calendar_token_uq").on(t.calendarToken),
+  ],
 );
 
 export const recOffers = pgTable(

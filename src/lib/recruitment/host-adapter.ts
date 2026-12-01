@@ -5,8 +5,8 @@ import { db, rowsOf } from "./db";
 import { users, type User } from "@/db/schema";
 import { getCurrentUser as hostCurrentUser } from "@/lib/permissions";
 import { notifyUsers } from "@/lib/notifications";
-import { sendMail as hostSendMail, type MailResult } from "@/lib/mail";
-import { renderEmail } from "./email-layout";
+import { sendMail as hostSendMail, type MailAttachment, type MailResult } from "@/lib/mail";
+import { renderEmail, type EmailButton } from "./email-layout";
 import { siteUrl as hostSiteUrl } from "@/lib/site-url";
 
 /**
@@ -103,15 +103,21 @@ export async function notify(notices: { userId: string; title: string; body?: st
 /** Where replies to Recruitment's emails go: REC_MAIL_REPLY_TO (changeable in Vercel), default aistudio@mcciapune.com. */
 export const replyToAddress = () => (process.env.REC_MAIL_REPLY_TO ?? "").trim() || "aistudio@mcciapune.com";
 
+/** The address the emails come from (SMTP_FROM without a display name): the calendar invitations' organizer. Null when email is not set up. */
+export const senderAddress = (): string | null => {
+  const from = (process.env.SMTP_FROM ?? "").trim();
+  return (/<([^>]+)>/.exec(from)?.[1] ?? from).trim() || null;
+};
+
 /**
  * Email through the hub's SMTP settings, from SMTP_FROM with replies to replyToAddress(), in MCCIA's layout (logo, message, footer) with
  * a plain-text version. `text` is written as in the templates (email-layout.ts). Never throws.
  */
-export async function sendMail(to: string, subject: string, text: string, opts: { button?: { label: string; url: string } | null } = {}): Promise<MailResult> {
+export async function sendMail(to: string, subject: string, text: string, opts: { button?: EmailButton | null; buttons?: Record<string, EmailButton | null>; attachments?: MailAttachment[] } = {}): Promise<MailResult> {
   const base = siteUrl();
-  const { html, text: plain } = renderEmail(text, { logoUrl: base ? `${base}/mccia-logo.png` : null, button: opts.button });
+  const { html, text: plain } = renderEmail(text, { logoUrl: base ? `${base}/mccia-logo.png` : null, button: opts.button, buttons: opts.buttons });
   try {
-    return await hostSendMail(to, subject, html, { text: plain, replyTo: replyToAddress() });
+    return await hostSendMail(to, subject, html, { text: plain, replyTo: replyToAddress(), attachments: opts.attachments });
   } catch {
     return "failed";
   }

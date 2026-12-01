@@ -11,7 +11,7 @@ import { useAct } from "./use-act";
 type Cand = { id: string; name: string; jobTitle: string; status: RecStage; rounds: number; roundNames: string[]; done: number };
 
 /** The buttons at the top right of a candidate's page; which ones show depends on where they are in the pipeline. */
-export function CandidateActions({ c, templates }: { c: Cand; templates: string[] }) {
+export function CandidateActions({ c, templates, googleMeet = false }: { c: Cand; templates: string[]; googleMeet?: boolean }) {
   const { pending, act } = useAct();
   const confirm = useConfirm();
   const [dialog, setDialog] = useState<null | "interview" | "offer">(null);
@@ -30,7 +30,7 @@ export function CandidateActions({ c, templates }: { c: Cand; templates: string[
         <select className="input !h-9 w-auto !py-1 text-sm" value={c.status} disabled={pending} onChange={(e) => move(e.target.value as RecStage, STAGE_LABEL[e.target.value as RecStage].toLowerCase())}>
           {REC_STAGES.map((s) => <option key={s} value={s}>{STAGE_LABEL[s]}</option>)}
         </select></label>
-      {dialog === "interview" && <ScheduleInterviewDialog candidate={{ id: c.id, name: c.name, jobTitle: c.jobTitle, rounds: c.rounds, roundNames: c.roundNames, done: c.done }} templates={templates} onClose={() => setDialog(null)} />}
+      {dialog === "interview" && <ScheduleInterviewDialog candidate={{ id: c.id, name: c.name, jobTitle: c.jobTitle, rounds: c.rounds, roundNames: c.roundNames, done: c.done }} templates={templates} googleMeet={googleMeet} onClose={() => setDialog(null)} />}
       {dialog === "offer" && <OfferDialog candidate={{ id: c.id, name: c.name, jobTitle: c.jobTitle }} onClose={() => setDialog(null)} />}
     </div>
   );

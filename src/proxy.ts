@@ -17,9 +17,10 @@ import { ADMIN_COOKIE, ADMIN_IDLE, SESSION_COOKIE, cookieOptions, sign, verify }
  * DesignDesk's review and tracking links (/review/<token>, /track/<token>, and the review's file under /api/design/public/) work without a
  * hub sign-in: the token in the address is the key, and each page checks it itself (src/lib/design/tokens.ts).
  */
-// Recruitment's public application form (/apply/<token>), a candidate's offer page (/offer/<token>) and its letter: the token is the key,
+// Recruitment's public application form (/apply/<token>), a candidate's offer page (/offer/<token>) and its letter, and an interview's
+// "Add to Calendar" file: the token is the key,
 // and each checks it itself (src/lib/recruitment/forms.ts, offers.ts).
-const REC_PUBLIC_PATH = /^\/(?:apply\/[A-Za-z0-9_-]{16,64}|offer\/[A-Za-z0-9_-]{16,64}|api\/recruitment\/offer\/[A-Za-z0-9_-]{16,64}\/letter)$/;
+const REC_PUBLIC_PATH = /^\/(?:apply\/[A-Za-z0-9_-]{16,64}|offer\/[A-Za-z0-9_-]{16,64}|api\/recruitment\/offer\/[A-Za-z0-9_-]{16,64}\/letter|api\/recruitment\/interview\/[A-Za-z0-9_-]{16,64}\/ics)$/;
 const DESIGN_PUBLIC_PATH = /^\/(?:review\/[A-Za-z0-9_-]{20,100}|track\/[A-Za-z0-9.-]{6,80}|api\/design\/public\/review\/[A-Za-z0-9_-]{20,100}\/file)$/;
 const DRIVER_PATH = /^\/(?:cabs\/driver(?:\/.*)?|cabs\/driver-login|api\/cabs\/(?:driver-access|driver-login|driver-logout|driver-me|driver\/availability|driver\/rides|location|rides\/[^/]+\/(?:otp\/verify|start|complete)))$/;
 

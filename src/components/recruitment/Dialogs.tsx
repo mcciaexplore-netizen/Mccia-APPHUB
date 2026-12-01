@@ -82,7 +82,13 @@ const DURATIONS = [30, 45, 60, 90];
 const label = (t: string) => <span className="label-xs mb-1.5 block">{t}</span>;
 const tomorrow = () => new Date(Date.now() + 5.5 * 3600_000 + 86_400_000).toISOString().slice(0, 10);
 
-export function ScheduleInterviewDialog({ candidate, templates, onClose }: { candidate?: CandOpt; templates: string[]; onClose: () => void }) {
+type MeetingType = "google_meet" | "other" | "in_person";
+
+/**
+ * Schedule a round. Meeting type: Google Meet (its link is made by Google Calendar; offered only when Google Calendar is connected, and
+ * then the default), another link HR pastes (Zoom, Teams, Meet), or in person (a location).
+ */
+export function ScheduleInterviewDialog({ candidate, templates, onClose, googleMeet = false }: { candidate?: CandOpt; templates: string[]; onClose: () => void; googleMeet?: boolean }) {
   const { pending, act } = useAct();
   const [cand, setCand] = useState<CandOpt | null>(candidate ?? null);
   const next = cand ? Math.min(cand.done + 1, Math.max(cand.rounds, cand.done + 1)) : 1;
@@ -93,14 +99,14 @@ export function ScheduleInterviewDialog({ candidate, templates, onClose }: { can
   const [time, setTime] = useState("11:00");
   const [duration, setDuration] = useState(60);
   const [interviewer, setInterviewer] = useState<Person | null>(null);
-  const [where, setWhere] = useState<"location" | "link">("location");
-  const [place, setPlace] = useState("MCCIA, Tilak Road, Pune");
+  const [where, setWhere] = useState<MeetingType>(googleMeet ? "google_meet" : "other");
+  const [place, setPlace] = useState("");
   const [link, setLink] = useState("");
   const [notes, setNotes] = useState("");
   const suggested = cand?.roundNames[roundNumber - 1] ?? templates[roundNumber - 1] ?? `Round ${roundNumber}`;
   const submit = () => act(() => scheduleInterviewAction({
     candidateId: cand?.id, roundNumber, roundName: roundName.trim() || suggested, scheduledAt: `${date}T${time}`, durationMinutes: duration,
-    interviewerId: interviewer?.id, location: where === "location" ? place : null, meetingLink: where === "link" ? link : null, notes,
+    interviewerId: interviewer?.id, meetingType: where, location: where === "in_person" ? place : null, meetingLink: where === "other" ? link : null, notes,
   }), { after: onClose });
   return (
     <Modal title="Schedule interview" onClose={onClose}>
@@ -118,15 +124,22 @@ export function ScheduleInterviewDialog({ candidate, templates, onClose }: { can
           <label>{label("Duration")}<select className="input" value={duration} onChange={(e) => setDuration(Number(e.target.value))}>{DURATIONS.map((d) => <option key={d} value={d}>{d} minutes</option>)}</select></label>
         </div>
         <div>{label("Interviewer")}<PersonPicker label="Interviewer" value={interviewer} onPick={setInterviewer} /></div>
-        <div className="space-y-2">
-          <div className="flex gap-4 text-sm">
-            <label className="flex items-center gap-1.5"><input type="radio" checked={where === "location"} onChange={() => setWhere("location")} /> In person</label>
-            <label className="flex items-center gap-1.5"><input type="radio" checked={where === "link"} onChange={() => setWhere("link")} /> Online</label>
+        <fieldset className="space-y-2">
+          <legend className="label-xs mb-1.5 block">Meeting type</legend>
+          <div className="flex flex-wrap gap-x-4 gap-y-1.5 text-sm">
+            {googleMeet && <label className="flex items-center gap-1.5"><input type="radio" name="meeting-type" checked={where === "google_meet"} onChange={() => setWhere("google_meet")} /> Google Meet (auto-generated)</label>}
+            <label className="flex items-center gap-1.5"><input type="radio" name="meeting-type" checked={where === "other"} onChange={() => setWhere("other")} /> Other link (Zoom / Teams / Meet)</label>
+            <label className="flex items-center gap-1.5"><input type="radio" name="meeting-type" checked={where === "in_person"} onChange={() => setWhere("in_person")} /> In person</label>
           </div>
-          {where === "location"
-            ? <input className="input" aria-label="Location" maxLength={200} value={place} onChange={(e) => setPlace(e.target.value)} />
-            : <input className="input" aria-label="Meeting link" type="url" placeholder="https://meet.google.com/…" maxLength={500} value={link} onChange={(e) => setLink(e.target.value)} />}
-        </div>
+          {where === "google_meet" && <p className="rounded-[8px] bg-green-tint px-3 py-2 text-xs text-brand-green-text">The Meet link will be auto-generated, and Google Calendar invites the interviewer, the candidate and you.</p>}
+          {where === "other" && (
+            <>
+              <input className="input" aria-label="Meeting link" type="url" placeholder="Paste Google Meet / Zoom / Teams link" maxLength={500} value={link} onChange={(e) => setLink(e.target.value)} />
+              <p className="text-xs text-muted">Need a Google Meet link? → <a href="https://meet.google.com/new" target="_blank" rel="noopener noreferrer" className="text-primary underline">Create one at meet.google.com/new</a></p>
+            </>
+          )}
+          {where === "in_person" && <input className="input" aria-label="Location" placeholder="e.g. MCCIA SB Road, Conference Room 1" maxLength={200} value={place} onChange={(e) => setPlace(e.target.value)} />}
+        </fieldset>
         <label className="block">{label("Notes for the interviewer")}<textarea className="input min-h-20" maxLength={2000} value={notes} onChange={(e) => setNotes(e.target.value)} /></label>
         <div className="flex justify-end gap-2">
           <button type="button" className="btn btn-ghost btn-sm" onClick={onClose}>Close</button>

@@ -51,3 +51,19 @@ export const dateIST = (d: Date | string) => new Date(d).toLocaleDateString("en-
 export const dateTimeIST = (d: Date | string) => new Date(d).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "Asia/Kolkata" });
 export const rupees = (n: number) => `₹${n.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
 export const daysSince = (d: Date | string, now = Date.now()) => Math.max(0, Math.floor((now - new Date(d).getTime()) / 86_400_000));
+
+/** How an interview happens: Google Meet or another link (green, online) or in person (blue), and for online ones a Join link. */
+export function MeetingBadge({ type, joinLink, location, compact = false }: { type: "google_meet" | "other" | "in_person"; joinLink: string | null; location: string | null; compact?: boolean }) {
+  const online = type !== "in_person";
+  return (
+    <span className="inline-flex flex-wrap items-center gap-1.5">
+      <Badge tone={online ? "green" : "blue"}>{type === "google_meet" ? "Google Meet" : online ? "Online" : "In person"}</Badge>
+      {online && joinLink && (
+        <a href={joinLink} target="_blank" rel="noopener noreferrer" className={compact ? "text-xs font-semibold text-primary underline" : "btn btn-primary btn-sm"} title={joinLink}>
+          {compact ? "Join ↗" : "Join Meeting"}
+        </a>
+      )}
+      {!online && location && !compact && <span className="text-xs text-muted">{location}</span>}
+    </span>
+  );
+}
