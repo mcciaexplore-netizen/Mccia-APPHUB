@@ -100,21 +100,18 @@ export async function notify(notices: { userId: string; title: string; body?: st
   }
 }
 
-/** The address Recruitment's emails come from (SMTP_FROM, the Zoho mailbox), without a display name: where candidates' replies go. */
-export const senderAddress = () => {
-  const from = (process.env.SMTP_FROM ?? "").trim();
-  return /<([^>]+)>/.exec(from)?.[1]?.trim() ?? from;
-};
+/** Where replies to Recruitment's emails go: REC_MAIL_REPLY_TO (changeable in Vercel), default aistudio@mcciapune.com. */
+export const replyToAddress = () => (process.env.REC_MAIL_REPLY_TO ?? "").trim() || "aistudio@mcciapune.com";
 
 /**
- * Email through the hub's SMTP settings, from SMTP_FROM (no separate Reply-To: replies go back to that mailbox), in MCCIA's layout (logo,
- * message, footer) with a plain-text version. `text` is written as in the templates (email-layout.ts). Never throws.
+ * Email through the hub's SMTP settings, from SMTP_FROM with replies to replyToAddress(), in MCCIA's layout (logo, message, footer) with
+ * a plain-text version. `text` is written as in the templates (email-layout.ts). Never throws.
  */
 export async function sendMail(to: string, subject: string, text: string, opts: { button?: { label: string; url: string } | null } = {}): Promise<MailResult> {
   const base = siteUrl();
   const { html, text: plain } = renderEmail(text, { logoUrl: base ? `${base}/mccia-logo.png` : null, button: opts.button });
   try {
-    return await hostSendMail(to, subject, html, { text: plain });
+    return await hostSendMail(to, subject, html, { text: plain, replyTo: replyToAddress() });
   } catch {
     return "failed";
   }

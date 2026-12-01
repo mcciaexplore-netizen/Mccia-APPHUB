@@ -24,13 +24,16 @@ function getTransport(): Transport {
   return transport;
 }
 
-/** Sends one email from SMTP_FROM (replies go back to it). `opts.text`: a plain-text version for mail apps that do not show HTML. */
-export async function sendMail(to: string, subject: string, html: string, opts: { text?: string } = {}): Promise<MailResult> {
+/**
+ * Sends one email from SMTP_FROM. Optional: `opts.text`, a plain-text version for mail apps that do not show HTML; `opts.replyTo`, where
+ * replies go (without it they go back to SMTP_FROM).
+ */
+export async function sendMail(to: string, subject: string, html: string, opts: { text?: string; replyTo?: string } = {}): Promise<MailResult> {
   if (!mailConfigured()) return "not_configured";
   try {
     await getTransport().sendMail({
       from: process.env.SMTP_FROM!.trim(), to, subject, html,
-      ...(opts.text ? { text: opts.text } : {}),
+      ...(opts.text ? { text: opts.text } : {}), ...(opts.replyTo ? { replyTo: opts.replyTo } : {}),
     });
     return "sent";
   } catch (e) {
