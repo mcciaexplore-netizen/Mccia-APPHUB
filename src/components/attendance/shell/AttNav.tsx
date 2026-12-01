@@ -1,6 +1,5 @@
 "use client";
 
-import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { ArrowLeft, BarChart3, ClipboardList, CalendarCheck, CalendarDays, CheckSquare, Clock, Home, LayoutGrid, Settings, Sun, UserRound, Users, Wallet, type LucideIcon } from "lucide-react";
@@ -32,8 +31,8 @@ function activeHref(pathname: string, items: AttNavItem[], section: AttSection):
 }
 
 /**
- * The section's sidebar (laptop and up; on a phone the staff app uses the bottom bar, the admin app the menu button): the MCCIA logo (back
- * to the App Hub), "APP HUB", the section's pages as pills (the current one light green), the green "Install App" button when the browser can
+ * The section's sidebar (laptop and up; on a phone the staff app uses the bottom bar, the admin app the menu button): "← APP HUB" (back to
+ * the App Hub; the hub's own header already shows the MCCIA logo), the section's pages as pills (the current one light green), the green "Install App" button when the browser can
  * install MCCIA People (see InstallButton), and a soft green blob at the bottom.
  */
 export function AttSidebar({ section, roles, badges = {} }: { section: AttSection; roles: AttRole[]; badges?: Record<string, number> }) {
@@ -42,9 +41,8 @@ export function AttSidebar({ section, roles, badges = {} }: { section: AttSectio
   const on = activeHref(pathname, items, section);
   return (
     <nav aria-label={ATT_NAV[section].title} className="att-side">
-      <Link href="/" className="mb-6 block px-3" title="Back to the App Hub">
-        <Image src="/mccia-logo.png" alt="MCCIA" width={134} height={36} className="h-8 w-auto" style={{ background: "transparent" }} />
-        <span className="mt-2 block text-[0.68rem] font-bold uppercase tracking-[0.18em] text-gray-400">App Hub</span>
+      <Link href="/" className="mb-4 inline-flex items-center gap-1.5 px-4 text-[0.68rem] font-bold uppercase tracking-[0.18em] text-gray-400 hover:text-(--att-text)" title="Back to the App Hub">
+        <ArrowLeft size={13} aria-hidden /> App Hub
       </Link>
       <p className="px-4 pb-2 text-[0.66rem] font-bold uppercase tracking-widest text-gray-400">{ATT_NAV[section].title}</p>
       <ul className="relative z-10 flex flex-col gap-1">
