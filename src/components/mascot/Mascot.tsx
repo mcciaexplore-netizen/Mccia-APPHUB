@@ -9,7 +9,7 @@ import styles from "./mascot.module.css";
  * (mascot.module.css); the script only moves him (one requestAnimationFrame loop, stopped while the tab is hidden).
  *
  *   0–5 s    sits on the top edge of the page's first card, 60% across the content; says "Hii! 👋" after 2 s.
- *   then     walks along that edge (55px a second) between the sidebar and the right of the screen, mirrored when going left; at each
+ *   then     walks along that edge (55px a second) between the sidebar and the cards' right edge, mirrored when going left; at each
  *            end he waits a moment and turns. Every 8–12 s he stops, faces you and says hello for 2 s.
  *   click    a grumble for 2 s.   hover   stops and winks until the pointer leaves.
  *   request  when a design request is sent (the request form fires "design:request-submitted"), he runs to the middle of the screen,
@@ -61,18 +61,30 @@ function useMedia(query: string): boolean {
   );
 }
 
-/** The first white card of the page's content (not the sidebar): where he sits and walks. Its top edge, or a line 200px down. */
-function cardTop(): number {
+/**
+ * The first white card of the page's content (not the sidebar): where he sits and walks. Its top edge and its right edge (he never walks
+ * past the cards into the empty margin). Without a card: a line 200px down, and the right edge of the content's max-width box (or the
+ * screen less 300px).
+ */
+function cardBox(): { top: number; right: number } {
   const main = document.querySelector("main") ?? document.body;
   const h1 = main.querySelector("h1")?.getBoundingClientRect();
   const found = main.querySelectorAll<HTMLElement>("section, .rounded-xl, .rounded-lg, .bg-white, [class*='card']");
   for (const el of found) {
     if (el.closest("aside, nav, header")) continue;
     const r = el.getBoundingClientRect();
-    if (r.width >= 240 && r.height >= 40 && (!h1 || r.top >= h1.bottom - 1)) return r.top;
+    if (r.width >= 240 && r.height >= 40 && (!h1 || r.top >= h1.bottom - 1)) return { top: r.top, right: r.right };
   }
-  return 200;
+  const box = main.querySelector<HTMLElement>("[class*='max-w']")?.getBoundingClientRect();
+  return { top: 200, right: box && box.width >= 240 ? box.right : window.innerWidth - 300 };
 }
+
+/** Where he may walk: from just past the sidebar to the right edge of the cards (his whole body stays inside). */
+const LEFT_BOUND = 220;
+const walkBounds = (right: number, w: number) => {
+  const hi = right - w - 8;
+  return { lo: LEFT_BOUND, hi: Math.max(LEFT_BOUND, hi) };
+};
 
 /** The content area (right of the sidebar). */
 function contentBox(): { left: number; width: number } {
@@ -162,7 +174,9 @@ export function Mascot() {
       const dt = last ? Math.min(0.1, (now - last) / 1000) : 0;
       last = now;
       const w = st.size * RATIO;
-      const edge = cardTop();
+      const card = cardBox();
+      const edge = card.top;
+      const bounds = walkBounds(card.right, w);
       const walkY = edge - WALK_ABOVE * (base / SIZE);
 
       if (phone) {
@@ -183,7 +197,8 @@ export function Mascot() {
         case "sit": {
           if (!phone) {
             const c = contentBox();
-            st.x = c.left + c.width * 0.6;
+            // 60% across the content, kept over the card (never in the margin past it).
+            st.x = Math.max(bounds.lo, Math.min(bounds.hi, c.left + c.width * 0.6));
             st.y = edge - SIT_ABOVE;
           }
           if (!phone && !still && now - st.started >= SIT_MS) setMode("walk", now);
@@ -200,8 +215,7 @@ export function Mascot() {
             say.current({ text: pick(WALK_LINES) }, SAY_MS);
             break;
           }
-          const lo = 220;
-          const hi = window.innerWidth - 140 - w;
+          const { lo, hi } = bounds;
           st.x += st.dir * WALK_SPEED * dt;
           if (st.x >= hi || st.x <= lo) {
             st.x = Math.max(lo, Math.min(hi, st.x));
@@ -213,8 +227,7 @@ export function Mascot() {
         case "pause": {
           st.y = walkY;
           if (now >= st.until) {
-            const lo = 220;
-            turn(st.x <= lo + 1 ? 1 : -1);
+            turn(st.x <= bounds.lo + 1 ? 1 : -1);
             setMode("walk", now);
           }
           break;
@@ -245,7 +258,7 @@ export function Mascot() {
           break;
         }
         case "return": {
-          const tx = phone ? window.innerWidth - base * RATIO - 16 : Math.max(220, Math.min(window.innerWidth - 140 - base * RATIO, st.x));
+          const tx = phone ? window.innerWidth - base * RATIO - 16 : Math.max(LEFT_BOUND, Math.min(walkBounds(card.right, base * RATIO).hi, st.x));
           const ty = phone ? window.innerHeight - base - 16 : walkY;
           if (toward(tx, ty, RUN_SPEED, dt)) setMode(phone ? "sit" : "walk", now);
           break;
