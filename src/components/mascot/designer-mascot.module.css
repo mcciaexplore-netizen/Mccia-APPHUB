@@ -94,25 +94,40 @@
 }
 
 /*
- * The wave: his hand comes up from his side (0.35s), then waves at the wrist end of the raised arm, to and fro; lowering brings it down.
- * Clipped first and turned after, the arm keeps its own shape (no stretching).
+ * The wave, as a person waves: the upper arm lifts out to the side (to just above level) while the forearm comes up from the elbow, the
+ * hand high beside his head (0.4s); then the forearm sways to and fro at the elbow, palm to you. Lowering takes it back down. Each part is
+ * clipped first and turned after, so nothing is stretched.
  */
 .waving {
-  animation: raise 0.35s ease-out forwards, wave 0.5s ease-in-out 0.35s infinite alternate;
+  animation: raiseUpper 0.4s ease-out forwards;
 }
-@keyframes raise {
+.waving .waveFore {
+  animation: raiseFore 0.4s ease-out forwards, waveFore 0.45s ease-in-out 0.4s infinite alternate;
+}
+@keyframes raiseUpper {
   from { transform: rotate(0deg); }
-  to { transform: rotate(132deg); }
+  to { transform: rotate(75deg); }
 }
-@keyframes wave {
-  from { transform: rotate(132deg); }
-  to { transform: rotate(156deg); }
+@keyframes raiseFore {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(95deg); }
+}
+@keyframes waveFore {
+  from { transform: rotate(80deg); }
+  to { transform: rotate(110deg); }
 }
 .lowering {
-  animation: lower 0.3s ease-in forwards;
+  animation: lowerUpper 0.3s ease-in forwards;
 }
-@keyframes lower {
-  from { transform: rotate(140deg); }
+.lowering .waveFore {
+  animation: lowerFore 0.3s ease-in forwards;
+}
+@keyframes lowerUpper {
+  from { transform: rotate(75deg); }
+  to { transform: rotate(0deg); }
+}
+@keyframes lowerFore {
+  from { transform: rotate(95deg); }
   to { transform: rotate(0deg); }
 }
 
@@ -167,7 +182,8 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .breathe, .tilt, .hop, .happy, .shadowWalk, .lowering { animation: none; }
-  .waving { animation: none; transform: rotate(140deg); }
+  .breathe, .tilt, .hop, .happy, .shadowWalk, .lowering, .lowering .waveFore { animation: none; }
+  .waving { animation: none; transform: rotate(75deg); }
+  .waving .waveFore { animation: none; transform: rotate(95deg); }
   .bubble { transition: none; }
 }
