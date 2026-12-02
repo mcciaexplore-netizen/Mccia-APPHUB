@@ -11,7 +11,6 @@
   z-index: 9999;
   pointer-events: none;
   will-change: transform;
-  transition: top 0.6s ease;
 }
 
 .character {
@@ -60,7 +59,7 @@
   inset: 0;
 }
 
-/* ── Sitting on the heading: body bobs 2px, head tilts 3°, legs dangle and swing in turn ─ */
+/* ── Sitting on the card's edge: body bobs 2px, head tilts 3°, legs dangle inside the card ─ */
 .sitting .bobber {
   animation: bob 2s ease-in-out infinite;
 }
@@ -68,45 +67,47 @@
   animation: headTilt 3s ease-in-out infinite alternate;
 }
 .sitting .legL {
-  animation: legSwing 1.5s ease-in-out infinite alternate;
+  animation: legDangle 1.5s ease-in-out infinite alternate;
 }
 /* Both feet swing to one side, then the other; the right one a moment behind, as dangling legs do. */
 .sitting .legR {
-  animation: legSwing 1.5s ease-in-out 0.25s infinite alternate;
+  animation: legDangle 1.5s ease-in-out 0.25s infinite alternate;
 }
 
-/* ── Walking: legs scissor (0.4s a step), the body rises with each step, the head nods ── */
+/* ── Walking: leaning 5° forward, legs scissor (0.3s a step), the body bounces 5px with each step, the head nods ── */
 .walking .bobber {
-  animation: stepBob 0.4s ease-in-out infinite;
+  transform-origin: 50% 100%;
+  animation: stepBob 0.3s ease-in-out infinite alternate;
 }
 .walking .legF {
-  animation: frontLegWalk 0.8s ease-in-out infinite;
+  animation: frontLegWalk 0.6s ease-in-out infinite;
 }
 .walking .legB {
-  animation: backLegWalk 0.8s ease-in-out infinite;
+  animation: backLegWalk 0.6s ease-in-out infinite;
 }
 .walking .body {
-  animation: shoulders 0.8s ease-in-out infinite;
+  animation: shoulders 0.6s ease-in-out infinite;
 }
 .walking .head {
-  animation: headWalk 0.8s ease-in-out infinite;
+  animation: headWalk 0.6s ease-in-out infinite;
 }
 
 @keyframes bob {
   0%, 100% { transform: translateY(0); }
   50% { transform: translateY(-2px); }
 }
+/* The lean is toward where he faces (the figure is mirrored when he walks left, so it leans left then). */
 @keyframes stepBob {
-  0%, 100% { transform: translateY(0); }
-  50% { transform: translateY(-3px); }
+  from { transform: translateY(0) rotate(5deg); }
+  to { transform: translateY(-5px) rotate(5deg); }
 }
 @keyframes headTilt {
   from { transform: rotate(-3deg); }
   to { transform: rotate(3deg); }
 }
-@keyframes legSwing {
-  from { transform: rotate(-15deg); }
-  to { transform: rotate(15deg); }
+@keyframes legDangle {
+  0% { transform: rotate(-12deg); }
+  100% { transform: rotate(12deg); }
 }
 @keyframes frontLegWalk {
   0% { transform: rotate(-25deg); }
@@ -124,11 +125,11 @@
   50% { transform: rotate(-1.5deg); }
   100% { transform: rotate(1.5deg); }
 }
-/* Leaning a little forward (he faces right in the drawing; mirrored when walking left), nodding 2° with the steps. */
+/* Nodding 2° with the steps (the body already leans forward). */
 @keyframes headWalk {
-  0% { transform: rotate(4deg); }
-  50% { transform: rotate(2deg); }
-  100% { transform: rotate(4deg); }
+  0% { transform: rotate(1deg); }
+  50% { transform: rotate(-1deg); }
+  100% { transform: rotate(1deg); }
 }
 
 /* ── The speech bubble ─────────────────────────────────────────────────────── */
