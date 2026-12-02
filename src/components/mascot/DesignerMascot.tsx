@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { createPortal } from "react-dom";
 import styles from "./designer-mascot.module.css";
 
 /**
@@ -49,43 +48,36 @@ export const MASCOT_CONFIG = {
 export const DESIGN_REQUEST_SENT = "design:request-submitted";
 
 const DIR = "/mascot/photos/";
+const RIG = "/mascot/rig/"; // the profile and front photos with the arm separated (scripts/prepare-mascot-rig.mjs)
 const F = { front: "front.png", q45: "spin2.png", right: "side-right.png", backR: "spin4.png", back: "back.png", backL: "spin6.png", left: "side-left.png" };
 const RATIO = 168 / 400; // every frame's width / height (one common box)
-/** In the profile frames (share of height / width): the hips, where the legs are cut (the body piece, drawn on top down to UPPER_END_Y, keeps the hanging hand and hides the seam), the leg's pivot. */
+/**
+ * Walking, in each profile: the body (the photo without its near arm) gives the torso and both legs; the arm picture gives the near arm
+ * and, shaded behind the body, the far arm. So there are exactly two arms and two legs. Shares of the frame's height / width:
+ * the body is drawn down to just below the shirt's hem, the legs start at the hips and turn there.
+ */
 const HIP_Y = 0.5;
-const LEG_CUT_Y = 0.56;
-const UPPER_END_Y = 0.64;
+const LEG_CUT_Y = 0.5;
+const UPPER_END_Y = 0.535;
 const PIVOT_X = { right: 0.45, left: 0.55 };
 const LEG_LENGTH = 0.46; // hip to sole, share of height
 /** The knee (each leg bends there too): the thigh ends just below it, the shin starts just above it, so the joint never opens. */
 const KNEE = { y: 0.74, x: { right: 0.42, left: 0.58 } };
 const THIGH_END_Y = 0.79;
 const SHIN_CUT_Y = 0.71;
+/** The arm picture's joints: it turns at the shoulder, and the forearm with the hand turns again at the elbow (cut across at ~44%). */
+const ARM_JOINTS = { right: { shoulder: "40% 28%", elbow: "42% 44%" }, left: { shoulder: "60% 28%", elbow: "58% 44%" } };
+const UPPER_ARM_END = 0.465;
+const FOREARM_START = 0.42;
+/** The waving arm on the front photo (his right, on the viewer's left): it turns at the sleeve's end. */
+const WAVE_SHOULDER = "19% 35.5%";
 /**
- * The near arm on each profile photo (x%, y%): the upper arm (turning at the shoulder) and the forearm with the hand (turning again at the
- * elbow). The photo's own arm, left in place under it, reads as the far arm.
+ * His face, a little larger than the photo's (the frame is small): the head (hair to chin, above the collar) is drawn again over itself,
+ * scaled from the neck. Where the neck is, per frame (x%), and how much larger.
  */
-const NEAR_ARM = {
-  right: {
-    shoulder: "40% 27%", elbow: "42% 44%",
-    upper: "32% 30%, 50% 30%, 49% 40%, 49% 46%, 36% 46%, 33% 36%",
-    fore: "35% 42%, 49% 42%, 51% 48%, 57% 52%, 60% 56%, 58% 61%, 52% 63%, 45% 62%, 42% 57%, 40% 50%, 36% 46%",
-  },
-  left: {
-    shoulder: "60% 27%", elbow: "58% 44%",
-    upper: "50% 30%, 68% 30%, 67% 36%, 64% 46%, 51% 46%, 51% 40%",
-    fore: "51% 42%, 65% 42%, 64% 46%, 60% 50%, 58% 53%, 57% 58%, 54% 62%, 48% 63%, 43% 61%, 41% 57%, 43% 53%, 49% 49%",
-  },
-};
-/**
- * The waving arm on the front photo: his right arm (on the viewer's left) hangs clear of his body from the sleeve down, so it can be cut
- * out and raised; the body keeps the sleeve, and the gap left beside the torso is background. It turns at the sleeve's end.
- */
-const WAVE_ARM = {
-  shoulder: "19% 35.5%",
-  arm: "12% 35.5%, 27% 35.5%, 24% 40%, 17% 47%, 15% 55%, 15% 62%, 6% 63%, 0% 59%, 1% 48%, 6% 40%",
-  body: "0% 0%, 100% 0%, 100% 100%, 0% 100%, 0% 64%, 16% 64%, 17% 55%, 20% 46%, 26% 39%, 27% 35.5%, 0% 35.5%",
-};
+const HEAD_SCALE = 1.15;
+const HEAD_CUT_Y = 0.2;
+const NECK_X: Record<string, number> = { [F.front]: 50, [F.q45]: 54, [F.right]: 47, [F.backR]: 50, [F.back]: 50, [F.backL]: 50, [F.left]: 53 };
 
 export const MISSING = [
   "sitting cross-legged, facing front (2–4 frames with breathing)",
@@ -216,7 +208,7 @@ function findCard(): HTMLElement | null {
   return null;
 }
 
-/** Where the heading and its description end on the right (page px), so he never covers them. */
+/** Where the heading and its description end on the right (in the window), so he never covers them. */
 function headingEnd(): number {
   const main = document.querySelector("main") ?? document.body;
   const h1 = main.querySelector("h1");
@@ -228,7 +220,7 @@ function headingEnd(): number {
     range.selectNodeContents(el);
     right = Math.max(right, range.getBoundingClientRect().right);
   }
-  return right + window.scrollX;
+  return right;
 }
 
 export function DesignerMascot({ enabled = true }: { enabled?: boolean }) {
@@ -242,16 +234,20 @@ export function DesignerMascot({ enabled = true }: { enabled?: boolean }) {
   const farShin = useRef<HTMLDivElement>(null);
   const nearArm = useRef<HTMLDivElement>(null);
   const nearFore = useRef<HTMLDivElement>(null);
+  const farArm = useRef<HTMLDivElement>(null);
+  const farFore = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const [view, setView] = useState<View>(fr(F.front, { breathe: true, tilt: true }));
   const [bubble, setBubble] = useState<{ text: string; on: boolean }>({ text: "", on: false });
+  /** Too near the top bar for a bubble above his head: it goes beside his head instead. */
+  const [bubbleBeside, setBubbleBeside] = useState(false);
 
   // Preload every frame, and say once which pictures would complete him.
   useEffect(() => {
     if (off) return;
-    for (const f of ALL_FRAMES) {
+    for (const src of [...ALL_FRAMES.map((f) => DIR + f), ...["side-right", "side-left", "front"].flatMap((n) => [`${RIG}${n}-body.png`, `${RIG}${n}-arm.png`])]) {
       const img = new window.Image();
-      img.src = DIR + f;
+      img.src = src;
     }
     console.info(`[DesignerMascot] Pictures still needed for full realism:\n- ${MISSING.join("\n- ")}`);
   }, [off]);
@@ -272,6 +268,7 @@ export function DesignerMascot({ enabled = true }: { enabled?: boolean }) {
     let last = 0;
     let visible = true;
     let lastViewKey = "";
+    let beside = false;
     let bubbleTimer: ReturnType<typeof setTimeout> | null = null;
     let stationary = false;
     let card = findCard();
@@ -288,18 +285,23 @@ export function DesignerMascot({ enabled = true }: { enabled?: boolean }) {
         setView(v);
       }
     };
-    /** The start (beside the heading), the middle and the right edge, from the card and the heading as they are now. */
+    /**
+     * He lives inside the page (the layer is positioned in the request page's own box, which scrolls with everything else), so all
+     * positions are measured from that box: the start (beside the heading), the middle, the right edge and the card's top edge.
+     */
     const measure = () => {
       card = card?.isConnected ? card : findCard();
-      if (!card) return null;
+      const host = el.offsetParent as HTMLElement | null;
+      if (!card || !host) return null;
+      const h = host.getBoundingClientRect();
       const r = card.getBoundingClientRect();
-      const left = r.left + window.scrollX;
-      const right = r.right + window.scrollX;
-      ctx.start = Math.max(left + 12, Math.min(headingEnd() + 24, right - W - 12));
+      const left = r.left - h.left;
+      const right = r.right - h.left;
+      ctx.start = Math.max(left + 12, Math.min(headingEnd() - h.left + 24, right - W - 12));
       ctx.edge = right - W - 16;
       ctx.mid = (ctx.start + ctx.edge) / 2;
       stationary = still || ctx.edge - ctx.start < MASCOT_CONFIG.minWalkPx;
-      return { groundY: r.top + window.scrollY };
+      return { groundY: r.top - h.top, hostTop: h.top };
     };
     /** Into a state; `resumeAt` carries on an interrupted one from where it was (without starting it again). */
     const enter = (name: StateName, resumeAt?: number) => {
@@ -351,31 +353,45 @@ export function DesignerMascot({ enabled = true }: { enabled?: boolean }) {
           if (elapsed >= stateMs) enter(s.next(ctx));
         }
       }
-      // Legs: swing from the hip in step with the ground covered (one stride = two steps), so the feet do not slide.
+      // Walking: legs swing from the hip in step with the ground covered (one stride = two steps), so the feet do not slide; knees bend
+      // as a leg swings forward; the arms swing against the legs (near arm against the near leg, far arm against the far leg), the
+      // forearm bending forward as its arm swings forward.
       const v = STATES[state].view(0, ctx);
       if (v.kind === "walk" && !stationary) {
         const stride = 2 * 2 * LEG_LENGTH * H * Math.sin((MASCOT_CONFIG.legSwingDeg * Math.PI) / 180);
         const phase = (walked / stride) * Math.PI * 2;
         const a = MASCOT_CONFIG.legSwingDeg * Math.sin(phase);
-        const fwd = v.side === "right" ? -1 : 1; // a forward swing turns the leg toward where he faces
-        // While a leg swings forward (its angle rising) its knee bends, the foot trailing; in stance the leg is straight.
+        const fwd = v.side === "right" ? -1 : 1; // a forward swing turns a limb toward where he faces
         const kNear = MASCOT_CONFIG.kneeBendDeg * Math.max(0, Math.cos(phase));
         const kFar = MASCOT_CONFIG.kneeBendDeg * Math.max(0, -Math.cos(phase));
-        if (nearLeg.current) nearLeg.current.style.transform = `rotate(${fwd * a}deg)`;
-        if (farLeg.current) farLeg.current.style.transform = `rotate(${-fwd * a}deg)`;
-        if (nearShin.current) nearShin.current.style.transform = `rotate(${-fwd * kNear}deg)`;
-        if (farShin.current) farShin.current.style.transform = `rotate(${-fwd * kFar}deg)`;
-        // The near arm swings against the near leg (back as the leg goes forward); its forearm bends forward as it swings forward.
-        const armA = (a / MASCOT_CONFIG.legSwingDeg) * MASCOT_CONFIG.armSwingDeg;
-        if (nearArm.current) nearArm.current.style.transform = `rotate(${-fwd * armA}deg)`;
-        const armForward = Math.max(0, -a / MASCOT_CONFIG.legSwingDeg);
-        if (nearFore.current) nearFore.current.style.transform = `rotate(${fwd * MASCOT_CONFIG.elbowBendDeg * armForward}deg)`;
-        // The body is lowest as the legs pass each other wide apart, highest as they pass: twice a stride.
+        const set = (ref: React.RefObject<HTMLDivElement | null>, deg: number) => {
+          if (ref.current) ref.current.style.transform = `rotate(${deg.toFixed(2)}deg)`;
+        };
+        set(nearLeg, fwd * a);
+        set(farLeg, -fwd * a);
+        set(nearShin, -fwd * kNear);
+        set(farShin, -fwd * kFar);
+        const armA = (a / MASCOT_CONFIG.legSwingDeg) * MASCOT_CONFIG.armSwingDeg; // > 0: near arm back, far arm forward
+        set(nearArm, -fwd * armA);
+        set(farArm, fwd * armA);
+        set(nearFore, fwd * MASCOT_CONFIG.elbowBendDeg * Math.max(0, -a / MASCOT_CONFIG.legSwingDeg));
+        set(farFore, fwd * MASCOT_CONFIG.elbowBendDeg * Math.max(0, a / MASCOT_CONFIG.legSwingDeg));
+        // The body is lowest as the legs are wide apart, highest as they pass: twice a stride.
         if (bodyRef.current) bodyRef.current.style.transform = `translateY(${(-2 * Math.abs(Math.cos(phase))).toFixed(2)}px)`;
       } else if (bodyRef.current) {
         bodyRef.current.style.transform = "";
       }
-      el.style.transform = `translate3d(${Math.round(x)}px, ${Math.round(m.groundY - H + 2)}px, 0)`;
+      const top = m.groundY - H + 2;
+      el.style.transform = `translate3d(${Math.round(x)}px, ${Math.round(top)}px, 0)`;
+      // A bubble needs ~60px above his head; nearer the top bar (64px) than that, it goes beside him, and never higher than just under
+      // the top bar (when the page is scrolled so far that his head is under it, the bubble moves down beside his body).
+      const screenTop = m.hostTop + top;
+      const b = screenTop < 64 + 64;
+      if (b !== beside) {
+        beside = b;
+        setBubbleBeside(b);
+      }
+      el.style.setProperty("--bubble-top", `${Math.round(Math.min(H - 34, Math.max(4, 64 + 8 - screenTop)))}px`);
       if (!still || celebrating(state)) raf = requestAnimationFrame(tick);
     };
 
@@ -390,11 +406,7 @@ export function DesignerMascot({ enabled = true }: { enabled?: boolean }) {
       visible = e.isIntersecting;
       run();
     });
-    const watch = () => {
-      card = findCard();
-      if (card) io.observe(card);
-    };
-    watch();
+    if (card) io.observe(card);
     const again = () => (still ? tick(performance.now()) : run());
     // A request was sent: whatever he is doing, he faces you and celebrates, then carries on.
     const onSent = () => {
@@ -407,8 +419,10 @@ export function DesignerMascot({ enabled = true }: { enabled?: boolean }) {
     window.addEventListener(DESIGN_REQUEST_SENT, onSent);
     document.addEventListener("visibilitychange", onVisibility);
     window.addEventListener("resize", again);
+    // Reduced motion: placed now, and again on scroll (for the bubble's side) and resize.
+    if (still) window.addEventListener("scroll", again, { passive: true });
     run();
-    if (still) raf = requestAnimationFrame(tick); // placed once (then on resize)
+    if (still) raf = requestAnimationFrame(tick);
     return () => {
       cancelAnimationFrame(raf);
       io.disconnect();
@@ -416,6 +430,7 @@ export function DesignerMascot({ enabled = true }: { enabled?: boolean }) {
       if (bubbleTimer) clearTimeout(bubbleTimer);
       document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("resize", again);
+      window.removeEventListener("scroll", again);
     };
   }, [off, mounted, still]);
 
@@ -424,53 +439,77 @@ export function DesignerMascot({ enabled = true }: { enabled?: boolean }) {
   const W = H * RATIO;
   const img = (src: string, extra: React.CSSProperties = {}) => (
     // eslint-disable-next-line @next/next/no-img-element -- frames swap several times a second (all preloaded)
-    <img src={DIR + src} alt="" draggable={false} className={styles.img} style={{ width: W, height: H, ...extra }} />
+    <img src={src} alt="" draggable={false} className={styles.img} style={{ width: W, height: H, ...extra }} />
+  );
+  /** His head again, over itself, a little larger (scaled from the neck): the face reads better at this size. */
+  const head = (src: string, frame: string, mirror = false) => (
+    <div
+      className={styles.piece}
+      style={{
+        clipPath: `inset(0 0 ${(1 - HEAD_CUT_Y) * 100}% 0)`,
+        transformOrigin: `${mirror ? 100 - NECK_X[frame] : NECK_X[frame]}% ${HEAD_CUT_Y * 100}%`,
+        transform: `scale(${HEAD_SCALE})`,
+      }}
+    >
+      {img(src, mirror ? { transform: "scaleX(-1)" } : {})}
+    </div>
   );
 
-  const sideFrame = view.kind === "walk" && view.side === "left" ? F.left : F.right;
-  return createPortal(
+  const side = view.kind === "walk" ? view.side : "right";
+  const sideFrame = side === "left" ? F.left : F.right;
+  const body = `${RIG}side-${side}-body.png`;
+  const arm = `${RIG}side-${side}-arm.png`;
+  const joints = ARM_JOINTS[side];
+  /** An arm (the arm picture) turning at the shoulder, its forearm and hand turning again at the elbow. */
+  const armRig = (ref: React.RefObject<HTMLDivElement | null>, foreRef: React.RefObject<HTMLDivElement | null>, far: boolean) => (
+    <div ref={ref} className={`${styles.piece} ${far ? styles.far : ""}`} style={{ transformOrigin: joints.shoulder }}>
+      <div className={styles.piece} style={{ clipPath: `inset(0 0 ${(1 - UPPER_ARM_END) * 100}% 0)` }}>{img(arm)}</div>
+      <div ref={foreRef} className={styles.piece} style={{ clipPath: `inset(${FOREARM_START * 100}% 0 0 0)`, transformOrigin: joints.elbow }}>{img(arm)}</div>
+    </div>
+  );
+
+  return (
     <div ref={layer} className={styles.layer} style={{ width: W, height: H }} aria-hidden>
       <span className={`${styles.shadow} ${view.kind === "walk" ? styles.shadowWalk : ""}`} />
       {view.kind === "frame" ? (
         <div className={`${styles.pose} ${view.breathe ? styles.breathe : ""} ${view.tilt ? styles.tilt : ""} ${view.hop ? styles.hop : ""} ${view.happy ? styles.happy : ""}`}>
           {view.wave && view.src === F.front ? (
             <>
-              {/* the body without the waving arm, then the arm itself, raised from the shoulder */}
-              <div className={styles.piece} style={{ clipPath: `polygon(${WAVE_ARM.body})` }}>{img(F.front)}</div>
-              <div className={`${styles.piece} ${view.wave === "up" ? styles.waving : styles.lowering}`} style={{ clipPath: `polygon(${WAVE_ARM.arm})`, transformOrigin: WAVE_ARM.shoulder }}>
-                {img(F.front)}
+              {/* the body without its right arm, the arm raised from the shoulder, the head */}
+              {img(`${RIG}front-body.png`)}
+              <div className={`${styles.piece} ${view.wave === "up" ? styles.waving : styles.lowering}`} style={{ transformOrigin: WAVE_SHOULDER }}>
+                {img(`${RIG}front-arm.png`)}
               </div>
+              {head(DIR + F.front, F.front)}
             </>
           ) : (
-            img(view.src, view.mirror ? { transform: "scaleX(-1)" } : {})
+            <>
+              {img(DIR + view.src, view.mirror ? { transform: "scaleX(-1)" } : {})}
+              {head(DIR + view.src, view.src, view.mirror)}
+            </>
           )}
         </div>
       ) : (
         <div ref={bodyRef} className={styles.pose}>
           {/*
-            All the same profile photo, each piece showing one part: the far leg (shaded, behind), the near leg, the body over the
-            hips (with the photo's own arm, which reads as the far arm), and the near arm on top. Each leg turns at the hip and its shin
-            again at the knee; the arm turns at the shoulder.
+            Back to front: the far arm (shaded, behind the body), the far leg (shaded), the near leg, the body (the photo without its
+            near arm) down to the hips, the near arm, and the head. Two arms, two legs; each turns at its own joints.
           */}
+          {armRig(farArm, farFore, true)}
           {([[farLeg, farShin, true], [nearLeg, nearShin, false]] as const).map(([leg, shin, far]) => (
-            <div key={far ? "far" : "near"} ref={leg} className={`${styles.piece} ${far ? styles.far : ""}`} style={{ transformOrigin: `${PIVOT_X[view.side] * 100}% ${HIP_Y * 100}%` }}>
-              <div className={styles.piece} style={{ clipPath: `inset(${LEG_CUT_Y * 100}% 0 ${(1 - THIGH_END_Y) * 100}% 0)` }}>{img(sideFrame)}</div>
-              <div ref={shin} className={styles.piece} style={{ clipPath: `inset(${SHIN_CUT_Y * 100}% 0 0 0)`, transformOrigin: `${KNEE.x[view.side] * 100}% ${KNEE.y * 100}%` }}>
-                {img(sideFrame)}
+            <div key={far ? "far" : "near"} ref={leg} className={`${styles.piece} ${far ? styles.far : ""}`} style={{ transformOrigin: `${PIVOT_X[side] * 100}% ${HIP_Y * 100}%` }}>
+              <div className={styles.piece} style={{ clipPath: `inset(${LEG_CUT_Y * 100}% 0 ${(1 - THIGH_END_Y) * 100}% 0)` }}>{img(body)}</div>
+              <div ref={shin} className={styles.piece} style={{ clipPath: `inset(${SHIN_CUT_Y * 100}% 0 0 0)`, transformOrigin: `${KNEE.x[side] * 100}% ${KNEE.y * 100}%` }}>
+                {img(body)}
               </div>
             </div>
           ))}
-          <div className={styles.piece} style={{ clipPath: `inset(0 0 ${(1 - UPPER_END_Y) * 100}% 0)` }}>{img(sideFrame)}</div>
-          <div ref={nearArm} className={styles.piece} style={{ transformOrigin: NEAR_ARM[view.side].shoulder }}>
-            <div className={styles.piece} style={{ clipPath: `polygon(${NEAR_ARM[view.side].upper})` }}>{img(sideFrame)}</div>
-            <div ref={nearFore} className={styles.piece} style={{ clipPath: `polygon(${NEAR_ARM[view.side].fore})`, transformOrigin: NEAR_ARM[view.side].elbow }}>
-              {img(sideFrame)}
-            </div>
-          </div>
+          <div className={styles.piece} style={{ clipPath: `inset(0 0 ${(1 - UPPER_END_Y) * 100}% 0)` }}>{img(body)}</div>
+          {armRig(nearArm, nearFore, false)}
+          {head(body, sideFrame)}
         </div>
       )}
-      <span role="status" className={`${styles.bubble} ${bubble.on ? styles.bubbleOn : ""}`}>{bubble.text}</span>
-    </div>,
-    document.body,
+      <span role="status" className={`${styles.bubble} ${bubbleBeside ? styles.bubbleBeside : ""} ${bubble.on ? styles.bubbleOn : ""}`}>{bubble.text}</span>
+    </div>
   );
 }

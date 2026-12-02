@@ -1,6 +1,6 @@
 /*
- * DesignerMascot (DesignerMascot.tsx). The layer sits in the page (absolute, in page coordinates), so he scrolls with the card he stands
- * on and passes under the hub's sticky top bar (z-index 30). He never takes clicks.
+ * DesignerMascot (DesignerMascot.tsx). The layer sits inside the request page's own box (absolute, measured from it), so he scrolls with
+ * the card he stands on and passes under the hub's sticky top bar (z-index 30) like the rest of the page. He never takes clicks.
  */
 
 .layer {
@@ -145,6 +145,24 @@
 .bubbleOn {
   opacity: 1;
   transform: translateX(-50%) translateY(0);
+}
+/* Near the top bar there is no room above his head: the bubble sits beside his head, its tail pointing at him. */
+.bubbleBeside {
+  bottom: auto;
+  top: var(--bubble-top, 4px); /* set by the script: below the top bar */
+  left: calc(100% + 12px);
+  transform: translateX(-4px);
+}
+.bubbleBeside::after {
+  top: 14px;
+  left: auto;
+  right: 100%;
+  margin-left: 0;
+  border-top-color: transparent;
+  border-right-color: var(--c-white, #fff);
+}
+.bubbleBeside.bubbleOn {
+  transform: translateX(0);
 }
 
 @media (prefers-reduced-motion: reduce) {
