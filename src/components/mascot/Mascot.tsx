@@ -19,8 +19,27 @@ import styles from "./mascot.module.css";
  * The layer never takes clicks (only he does); he never goes under the hub's top bar or below the screen.
  */
 
-const SRC = "/mascot/sourabh-front.png";
-const RATIO = 96 / 300; // the picture's width / height
+/**
+ * The puppet, put together from the body parts cut out of the character sheet (public/mascot/parts/, scripts/extract-mascot-parts.mjs).
+ * Laid out in the parts' own pixels on a NATIVE_W × NATIVE_H board, then scaled to his height. Drawn in this order (later on top): each
+ * foot under its trouser leg and moving with it, the arms under the sleeves, the torso, the head over the collar. Joints: the neck (head),
+ * the shoulders (arms), the hips (legs).
+ */
+const NATIVE_W = 112;
+const NATIVE_H = 294;
+const RATIO = NATIVE_W / NATIVE_H; // his width / height
+const PART = (name: string) => `/mascot/parts/${name}.png`;
+type Img = { src: string; x: number; y: number; w: number; h: number };
+const LEGS: { key: "legL" | "legR"; x: number; y: number; w: number; h: number; leg: Img; foot: Img }[] = [
+  { key: "legL", x: 28, y: 168, w: 28, h: 126, leg: { src: PART("leg-left"), x: 0, y: 0, w: 28, h: 103 }, foot: { src: PART("foot-left"), x: -9, y: 86, w: 33, h: 36 } },
+  { key: "legR", x: 56, y: 168, w: 26, h: 126, leg: { src: PART("leg-right"), x: 0, y: 0, w: 26, h: 103 }, foot: { src: PART("foot-right"), x: 0, y: 86, w: 33, h: 36 } },
+];
+const ARMS: { key: "armL" | "armR"; img: Img }[] = [
+  { key: "armL", img: { src: PART("arm-left"), x: 9, y: 104, w: 26, h: 84 } },
+  { key: "armR", img: { src: PART("arm-right"), x: 78, y: 104, w: 24, h: 84 } },
+];
+const TORSO: Img = { src: PART("torso"), x: 9, y: 80, w: 94, h: 96 };
+const HEAD: Img = { src: PART("head"), x: 20, y: 0, w: 72, h: 91 };
 const SIZE = 120;
 const PHONE_SIZE = 80;
 const BIG_SIZE = 180;
@@ -41,16 +60,6 @@ const WALK_LINES = ["Hii! 👋", "Hey there! 😊", "Design karo! 🎨", "Dekh r
 const CLICK_LINES = ["Mujhe disturb mat karo! 😤", "Busy hoon main! 💼", "Kya chahiye? 🤔"];
 const pick = (xs: string[]) => xs[Math.floor(Math.random() * xs.length)];
 
-/**
- * The puppet's parts: where each sits in the picture (share of its height and width), drawn in this order (later on top). Cut at his neck
- * (about 24% down) and hips (about 57%), each overlapping its neighbour a little so no seam opens when a part turns.
- */
-const PARTS = [
-  { key: "legL", top: 0.56, height: 0.44, left: 0, width: 0.5 },
-  { key: "legR", top: 0.56, height: 0.44, left: 0.5, width: 0.5 },
-  { key: "body", top: 0.22, height: 0.36, left: 0, width: 1 },
-  { key: "head", top: 0, height: 0.26, left: 0, width: 1 },
-] as const;
 
 /** The event the request form fires once a request has been accepted. */
 export const DESIGN_REQUEST_SENT = "design:request-submitted";
@@ -140,7 +149,6 @@ export function Mascot() {
 
   const base = phone ? PHONE_SIZE : SIZE;
   const size = big ? BIG_SIZE : base;
-  const baseW = base * RATIO;
 
   // The loop: where he is and what he is doing.
   useEffect(() => {
@@ -360,19 +368,26 @@ export function Mascot() {
         <span aria-hidden className={styles.shadow} />
         <span aria-hidden className={`${styles.step} ${styles.stepL}`} />
         <span aria-hidden className={`${styles.step} ${styles.stepR}`} />
-        <span className={styles.puppet} style={{ width: baseW, height: base, transform: `scale(${size / base})` }}>
+        <span className={styles.puppet} style={{ width: NATIVE_W, height: NATIVE_H, transform: `scale(${size / NATIVE_H})` }}>
           <span className={styles.flip} style={{ transform: `scaleX(${dir})` }}>
             <span className={styles.bobber}>
-              {PARTS.map((part) => (
-                <span
-                  key={part.key}
-                  className={`${styles.part} ${styles[part.key] ?? ""}`}
-                  style={{ top: part.top * base, height: part.height * base, left: part.left * baseW, width: part.width * baseW }}
-                >
-                  <Image src={SRC} alt="" width={Math.round(baseW)} height={base} draggable={false} priority
-                    style={{ width: baseW, height: base, top: -part.top * base, left: -part.left * baseW }} />
+              {LEGS.map((l) => (
+                <span key={l.key} className={`${styles.part} ${styles[l.key]}`} style={{ left: l.x, top: l.y, width: l.w, height: l.h }}>
+                  <Piece img={l.foot} />
+                  <Piece img={l.leg} />
                 </span>
               ))}
+              {ARMS.map((a) => (
+                <span key={a.key} className={`${styles.part} ${styles[a.key]}`} style={{ left: a.img.x, top: a.img.y, width: a.img.w, height: a.img.h }}>
+                  <Piece img={{ ...a.img, x: 0, y: 0 }} />
+                </span>
+              ))}
+              <span className={`${styles.part} ${styles.torso}`} style={{ left: TORSO.x, top: TORSO.y, width: TORSO.w, height: TORSO.h }}>
+                <Piece img={{ ...TORSO, x: 0, y: 0 }} />
+              </span>
+              <span className={`${styles.part} ${styles.head}`} style={{ left: HEAD.x, top: HEAD.y, width: HEAD.w, height: HEAD.h }}>
+                <Piece img={{ ...HEAD, x: 0, y: 0 }} />
+              </span>
             </span>
           </span>
         </span>
@@ -384,4 +399,9 @@ export function Mascot() {
       </button>
     </div>
   );
+}
+
+/** One part's picture, placed in its part's box (in the parts' own pixels). */
+function Piece({ img }: { img: Img }) {
+  return <Image src={img.src} alt="" width={img.w} height={img.h} unoptimized draggable={false} style={{ position: "absolute", left: img.x, top: img.y, width: img.w, height: img.h }} />;
 }

@@ -24,8 +24,8 @@
 }
 
 /*
- * The puppet: the one picture shown four times, each in a box that shows one part (head, body, left leg, right leg), so each part can turn
- * about its own joint: the head about the neck, each leg about the hip. Grows with a scale (top-left fixed, as the script expects).
+ * The puppet: separate body-part pictures (public/mascot/parts/) laid out in their own pixels and scaled to his height (Mascot.tsx). Each
+ * part turns about its own joint: the head about the neck, the arms about the shoulders, each leg (with its foot) about the hip.
  */
 .puppet {
   position: absolute;
@@ -47,95 +47,121 @@
 }
 .part {
   position: absolute;
-  overflow: hidden;
   will-change: transform;
 }
 .part img {
-  position: absolute;
   max-width: none;
   user-select: none;
   -webkit-user-drag: none;
 }
 .head {
-  transform-origin: 50% 92%; /* the neck */
+  transform-origin: 50% 95%; /* the neck */
+}
+.torso {
+  transform-origin: 50% 100%;
+}
+.armL,
+.armR {
+  transform-origin: 50% 6%; /* the shoulder, inside the sleeve */
 }
 .legL,
 .legR {
-  transform-origin: 50% 4%; /* the hip */
+  transform-origin: 50% 2%; /* the hip */
 }
 
-/* ── Sitting: head looking about, legs dangling together, body bobbing ─────────────────── */
+/* ── Sitting: legs dangling (in turn), head looking about, body bobbing ───────────────── */
 .sit .bobber {
-  animation: bodyBob 2.5s ease-in-out infinite;
+  animation: torsoIdle 2s ease-in-out infinite;
 }
 .sit .head {
   animation: headIdle 3s ease-in-out infinite;
 }
-.sit .legL,
-.sit .legR {
-  animation: legsDangle 1.6s ease-in-out infinite;
+.sit .legL {
+  animation: legDangle 1.5s ease-in-out infinite alternate;
 }
-@keyframes bodyBob {
-  0%, 100% { transform: translateY(0); }
-  50% { transform: translateY(-3px); }
+.sit .legR {
+  animation: legDangle 1.5s ease-in-out infinite alternate-reverse;
+}
+@keyframes torsoIdle {
+  0%, 100% { transform: translateY(0) rotate(0deg); }
+  50% { transform: translateY(-2px) rotate(1deg); }
 }
 @keyframes headIdle {
   0%, 100% { transform: rotate(0deg); }
   30% { transform: rotate(-5deg); }
   70% { transform: rotate(5deg); }
 }
-@keyframes legsDangle {
-  0%, 100% { transform: rotate(-10deg); }
-  50% { transform: rotate(10deg); }
+@keyframes legDangle {
+  from { transform: rotate(-12deg); }
+  to { transform: rotate(12deg); }
 }
 
-/* ── Walking: legs in turn (one forward, one back), head looking left and right, a step's bounce ─ */
+/*
+ * ── Walking: 0.6s a stride. Seen from the front a walking leg lifts rather than swinging sideways (opposite ±25° swings cross the legs
+ * like a jumping jack), so each leg, foot and all, lifts in turn; each arm swings forward as the other leg lifts; the head turns
+ * left and right; the body rises a little with each step.
+ */
 .walk .bobber {
-  animation: stepBounce 0.3s ease-in-out infinite alternate;
+  animation: torsoBob 0.3s ease-in-out infinite alternate;
 }
 .walk .head {
-  animation: headLook 3s ease-in-out infinite;
+  animation: headTurn 3s ease-in-out infinite;
 }
 .walk .legL {
-  animation: leftLegWalk 0.6s ease-in-out infinite;
+  animation: legLeftWalk 0.6s ease-in-out infinite;
 }
 .walk .legR {
-  animation: rightLegWalk 0.6s ease-in-out infinite;
+  animation: legRightWalk 0.6s ease-in-out infinite;
 }
-@keyframes stepBounce {
+.walk .armL {
+  animation: armLeftWalk 0.6s ease-in-out infinite;
+}
+.walk .armR {
+  animation: armRightWalk 0.6s ease-in-out infinite;
+}
+@keyframes torsoBob {
   from { transform: translateY(0); }
-  to { transform: translateY(-4px); }
+  to { transform: translateY(-3px); }
 }
-@keyframes headLook {
-  0% { transform: rotate(-8deg); }
-  25% { transform: rotate(0deg); }
-  50% { transform: rotate(8deg); }
-  75% { transform: rotate(0deg); }
-  100% { transform: rotate(-8deg); }
+@keyframes headTurn {
+  0%, 100% { transform: rotate(0deg); }
+  25% { transform: rotate(-12deg); }
+  75% { transform: rotate(12deg); }
 }
-/*
- * Seen from the front, a walking leg does not swing sideways far: it lifts. So the legs take turns, half a stride apart: one lifts
- * (shorter, swinging a little out) while the other carries him, then they change over. (Opposite ±20° swings make the legs cross and
- * spread like a jumping jack.)
- */
-@keyframes leftLegWalk {
+@keyframes legLeftWalk {
   0%, 50%, 100% { transform: translateY(0) rotate(0deg) scaleY(1); }
-  25% { transform: translateY(-5px) rotate(7deg) scaleY(0.93); }
+  25% { transform: translateY(-8px) rotate(6deg) scaleY(0.94); }
 }
-@keyframes rightLegWalk {
+@keyframes legRightWalk {
   0%, 50%, 100% { transform: translateY(0) rotate(0deg) scaleY(1); }
-  75% { transform: translateY(-5px) rotate(-7deg) scaleY(0.93); }
+  75% { transform: translateY(-8px) rotate(-6deg) scaleY(0.94); }
+}
+@keyframes armLeftWalk {
+  0%, 50%, 100% { transform: rotate(0deg); }
+  75% { transform: rotate(14deg); }
+  25% { transform: rotate(-6deg); }
+}
+@keyframes armRightWalk {
+  0%, 50%, 100% { transform: rotate(0deg); }
+  25% { transform: rotate(-14deg); }
+  75% { transform: rotate(6deg); }
 }
 
 /* Running to the middle after a request is sent: the same stride, faster. */
 .run .bobber {
-  animation: stepBounce 0.18s ease-in-out infinite alternate;
+  animation: torsoBob 0.18s ease-in-out infinite alternate;
 }
 .run .legL {
-  animation: leftLegWalk 0.35s ease-in-out infinite;
+  animation: legLeftWalk 0.35s ease-in-out infinite;
 }
 .run .legR {
-  animation: rightLegWalk 0.35s ease-in-out infinite;
+  animation: legRightWalk 0.35s ease-in-out infinite;
+}
+.run .armL {
+  animation: armLeftWalk 0.35s ease-in-out infinite;
+}
+.run .armR {
+  animation: armRightWalk 0.35s ease-in-out infinite;
 }
 
 /* ── His shadow on the ground: still when he stands, shifting with his weight as he walks ───── */
@@ -195,7 +221,7 @@
 
 /* Standing (saying something, hovered, at the end of a walk, on a phone): a gentle bob, the head looking about. */
 .stand .bobber {
-  animation: bodyBob 2s ease-in-out infinite;
+  animation: torsoIdle 2s ease-in-out infinite;
 }
 .stand .head {
   animation: headIdle 3s ease-in-out infinite;
@@ -207,7 +233,21 @@
 }
 .happy .legL,
 .happy .legR {
-  animation: legsDangle 0.3s ease-in-out 4;
+  animation: legDangle 0.3s ease-in-out 4 alternate;
+}
+.happy .armL {
+  animation: cheerLeft 0.6s ease-in-out 2;
+}
+.happy .armR {
+  animation: cheerRight 0.6s ease-in-out 2;
+}
+@keyframes cheerLeft {
+  0%, 100% { transform: rotate(0deg); }
+  50% { transform: rotate(60deg); }
+}
+@keyframes cheerRight {
+  0%, 100% { transform: rotate(0deg); }
+  50% { transform: rotate(-60deg); }
 }
 @keyframes happyBounce {
   0%, 100% { transform: translateY(0); }
