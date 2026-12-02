@@ -339,6 +339,9 @@ export function Mascot() {
         aria-label="Sourabh Sir"
         title="Sourabh Sir"
       >
+        <span aria-hidden className={styles.shadow} />
+        <span aria-hidden className={`${styles.step} ${styles.stepL}`} />
+        <span aria-hidden className={`${styles.step} ${styles.stepR}`} />
         <Image
           src={SRC}
           alt=""

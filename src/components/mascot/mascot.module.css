@@ -32,28 +32,88 @@
   transition: height 0.4s ease;
 }
 
-/* Sitting: a slow bob with a little sway. */
+/* Sitting: an idle settle, up a little and leaning one way, then the other. */
 .sit .img {
-  animation: sitBob 2s ease-in-out infinite;
+  animation: sitIdle 2.5s ease-in-out infinite;
 }
-@keyframes sitBob {
+@keyframes sitIdle {
   0%, 100% { transform: translateY(0) rotate(0deg); }
-  50% { transform: translateY(-4px) rotate(1.5deg); }
+  33% { transform: translateY(-3px) rotate(1deg); }
+  66% { transform: translateY(-1px) rotate(-1deg); }
 }
 
-/* Walking: a bouncing step, rocking side to side; mirrored (--dir: -1) when going left. */
+/* Walking: rising on each step and rocking from one foot to the other; mirrored (--dir: -1) when going left. */
 .walk .img {
-  animation: walkBounce 0.5s ease-in-out infinite;
+  animation: humanWalk 0.6s ease-in-out infinite;
 }
-@keyframes walkBounce {
-  0%, 100% { transform: scaleX(var(--dir)) translateY(0) rotate(0deg); }
-  25% { transform: scaleX(var(--dir)) translateY(-5px) rotate(-2deg); }
-  75% { transform: scaleX(var(--dir)) translateY(-5px) rotate(2deg); }
+@keyframes humanWalk {
+  0% { transform: scaleX(var(--dir)) translateY(0) rotate(0deg); }
+  15% { transform: scaleX(var(--dir)) translateY(-6px) rotate(-1.5deg); }
+  30% { transform: scaleX(var(--dir)) translateY(0) rotate(0deg); }
+  45% { transform: scaleX(var(--dir)) translateY(-6px) rotate(1.5deg); }
+  60% { transform: scaleX(var(--dir)) translateY(0) rotate(0deg); }
+  75% { transform: scaleX(var(--dir)) translateY(-6px) rotate(-1.5deg); }
+  100% { transform: scaleX(var(--dir)) translateY(0) rotate(0deg); }
 }
 
 /* Running to the middle of the screen after a request is sent: the same step, faster. */
 .run .img {
-  animation: walkBounce 0.3s ease-in-out infinite;
+  animation: humanWalk 0.35s ease-in-out infinite;
+}
+
+/* ── His shadow on the ground: still when he stands, shifting with his weight as he walks ───── */
+.shadow {
+  position: absolute;
+  bottom: -4px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 40px;
+  height: 8px;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.15);
+  pointer-events: none;
+  z-index: -1; /* behind his feet */
+}
+.sit .shadow {
+  display: none;
+}
+.walk .shadow,
+.run .shadow {
+  animation: shadowPulse 0.6s ease-in-out infinite;
+}
+@keyframes shadowPulse {
+  0%, 100% { width: 40px; opacity: 0.15; }
+  50% { width: 30px; opacity: 0.25; }
+}
+
+/* ── Footsteps: a small dot by one foot, then the other, each fading in 0.5s ──────────────── */
+.step {
+  position: absolute;
+  bottom: -3px;
+  width: 6px;
+  height: 4px;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.28);
+  opacity: 0;
+  pointer-events: none;
+  z-index: -1;
+}
+.stepL {
+  left: calc(50% - 12px);
+}
+.stepR {
+  left: calc(50% + 6px);
+}
+.walk .stepL {
+  animation: footstep 0.6s ease-out infinite;
+}
+.walk .stepR {
+  animation: footstep 0.6s ease-out 0.3s infinite;
+}
+@keyframes footstep {
+  0% { opacity: 0.9; transform: scale(1); }
+  83% { opacity: 0; transform: scale(1.4); }
+  100% { opacity: 0; }
 }
 
 /* Standing (saying something, hovered, at the end of a walk, on a phone): a gentle bob. */
@@ -77,7 +137,9 @@
 }
 
 /* Hidden tab: everything holds still. */
-.paused .img {
+.paused .img,
+.paused .shadow,
+.paused .step {
   animation-play-state: paused;
 }
 
@@ -124,5 +186,5 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .img, .bubble { animation: none !important; transition: none; }
+  .img, .bubble, .shadow, .step { animation: none !important; transition: none; }
 }
