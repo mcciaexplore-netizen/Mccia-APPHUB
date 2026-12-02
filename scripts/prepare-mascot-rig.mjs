@@ -20,7 +20,7 @@ const out = "public/mascot/rig";
 
 const ARMS = {
   "side-right": { outline: "32 30, 50 30, 49 40, 51 48, 58 51, 62 56, 61 62, 55 66, 44 65, 40 58, 39 50, 35 44, 32 36", fill: true, mirrorFrom: "right" },
-  "side-left": { outline: "50 30, 68 30, 68 36, 65 44, 61 50, 60 58, 57 64, 47 66, 41 63, 38 57, 41 52, 49 48, 51 40", fill: true, mirrorFrom: "left" },
+  "side-left": { outline: "50 30, 67 30, 67 35, 64 40, 62 45, 60.5 50, 60 58, 57 64, 47 66, 41 63, 38 57, 41 52, 49 48, 51 40", fill: true, mirrorFrom: "left" },
   // On the front photo everything left of his torso from the sleeve's end down is that arm (and the background round it): the whole
   // region is cut, so nothing of the arm, not even a soft edge, stays on the body.
   front: { outline: "0 35.5, 27 35.5, 25.5 38, 23.5 42, 23.5 75, 0 75", fill: false, grow: 1 },
@@ -93,6 +93,45 @@ for (const [name, arm] of Object.entries(ARMS)) {
     }
   }
 
+  // A clean outline: no one-pixel spurs (an opening: shrink by a pixel, grow back), and a soft one-pixel edge.
+  {
+    const solid = new Uint8Array(w * h);
+    for (let p = 0; p < w * h; p++) solid[p] = armPx[p * 4 + 3] > 100 ? 1 : 0;
+    const morph = (src, keepIf) => {
+      const out = new Uint8Array(w * h);
+      for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
+        const p = y * w + x;
+        const n = [p - 1, p + 1, p - w, p + w, p - w - 1, p - w + 1, p + w - 1, p + w + 1].map((q) => src[q]);
+        out[p] = keepIf(src[p], n) ? 1 : 0;
+      }
+      return out;
+    };
+    const eroded = morph(solid, (c, n) => c === 1 && n.every((v) => v === 1));
+    const opened = morph(eroded, (c, n) => c === 1 || n.some((v) => v === 1));
+    for (let p = 0; p < w * h; p++) {
+      if (!opened[p]) {
+        // a pixel just outside the clean shape keeps a little of its colour as the soft edge
+        const x = p % w;
+        const near = (x > 0 && opened[p - 1]) || (x < w - 1 && opened[p + 1]) || (p >= w && opened[p - w]) || (p < w * (h - 1) && opened[p + w]);
+        armPx[p * 4 + 3] = near ? Math.min(armPx[p * 4 + 3], 90) : 0;
+      } else if (armPx[p * 4 + 3] < 140) {
+        armPx[p * 4 + 3] = 140;
+      }
+    }
+  }
+
+  // The shoulder: the outline's top is a straight cut through the shirt; it fades in over a few pixels so the arm joins the body softly
+  // (and the shaded far arm never shows a square shoulder behind his back).
+  if (arm.fill) {
+    let top = h;
+    for (let p = 0; p < w * h; p++) if (armPx[p * 4 + 3] > 0) { top = Math.floor(p / w); break; }
+    const fade = Math.round(h * 0.06);
+    for (let y = top; y < top + fade && y < h; y++) {
+      const k = (y - top) / fade;
+      for (let x = 0; x < w; x++) armPx[(y * w + x) * 4 + 3] = Math.round(armPx[(y * w + x) * 4 + 3] * k * k);
+    }
+  }
+
   // The body without it. His outline in each row is where the photo is opaque (in a profile the arm lies within it; where it runs along
   // his back, its edge is his outline). Inside the outline, the arm's place is filled from the cloth round it: first each hidden pixel takes the
   // nearest cloth in its row, then the patch is smoothed (each pixel the average of its neighbours, many times over) and given a faint
@@ -104,7 +143,8 @@ for (const [name, arm] of Object.entries(ARMS)) {
     let hi = -1;
     for (let x = 0; x < w; x++) if (data[(y * w + x) * 4 + 3] > 60) { if (lo < 0) lo = x; hi = x; }
     for (let x = 0; x < w; x++) {
-      if (!isArm(x, y)) continue;
+      // On the body the whole outlined area is the gap (on the profiles: filled with cloth, no speckle of the old pixels left between).
+      if (!(arm.fill ? inArm(x, y) : isArm(x, y))) continue;
       const p = y * w + x;
       if (!arm.fill || lo < 0 || x < lo || x > hi) {
         body[p * 4 + 3] = 0;
@@ -113,8 +153,8 @@ for (const [name, arm] of Object.entries(ARMS)) {
       hole[p] = 1;
       let d = 1;
       while (d < w) {
-        if (x + d < w && !isArm(x + d, y) && opaque(x + d, y)) { for (let c = 0; c < 3; c++) body[p * 4 + c] = data[(p + d) * 4 + c]; break; }
-        if (x - d >= 0 && !isArm(x - d, y) && opaque(x - d, y)) { for (let c = 0; c < 3; c++) body[p * 4 + c] = data[(p - d) * 4 + c]; break; }
+        if (x + d < w && !inArm(x + d, y) && opaque(x + d, y)) { for (let c = 0; c < 3; c++) body[p * 4 + c] = data[(p + d) * 4 + c]; break; }
+        if (x - d >= 0 && !inArm(x - d, y) && opaque(x - d, y)) { for (let c = 0; c < 3; c++) body[p * 4 + c] = data[(p - d) * 4 + c]; break; }
         d++;
       }
       body[p * 4 + 3] = 255;
@@ -125,8 +165,11 @@ for (const [name, arm] of Object.entries(ARMS)) {
       if (!hole[p]) continue;
       const x = p % w;
       let r = 0, g = 0, b = 0, n = 0;
+      // Shirt is blended only from shirt, trouser only from trouser (above / below the hem), so no brown bleeds into the beige.
+      const above = p < hemY * w;
       for (const q of [p - 1, p + 1, p - w, p + w]) {
         if (q < 0 || q >= w * h || (q === p - 1 && x === 0) || (q === p + 1 && x === w - 1) || body[q * 4 + 3] < 200) continue;
+        if (q < hemY * w !== above) continue;
         r += body[q * 4]; g += body[q * 4 + 1]; b += body[q * 4 + 2]; n++;
       }
       if (n) { body[p * 4] = r / n; body[p * 4 + 1] = g / n; body[p * 4 + 2] = b / n; }

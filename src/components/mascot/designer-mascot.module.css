@@ -24,8 +24,9 @@
 .piece {
   will-change: transform;
 }
+/* The far arm and leg: in his own shadow, a little darker (not so dark that they read as a dark patch). */
 .far {
-  filter: brightness(0.72);
+  filter: brightness(0.86);
 }
 
 .img {

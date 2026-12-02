@@ -75,7 +75,7 @@ const WAVE_SHOULDER = "19% 35.5%";
  * His face, a little larger than the photo's (the frame is small): the head (hair to chin, above the collar) is drawn again over itself,
  * scaled from the neck. Where the neck is, per frame (x%), and how much larger.
  */
-const HEAD_SCALE = 1.15;
+const HEAD_SCALE = 1.35;
 const HEAD_CUT_Y = 0.2;
 const NECK_X: Record<string, number> = { [F.front]: 50, [F.q45]: 54, [F.right]: 47, [F.backR]: 50, [F.back]: 50, [F.backL]: 50, [F.left]: 53 };
 
