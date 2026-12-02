@@ -1,73 +1,90 @@
 "use client";
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import Image from "next/image";
 import styles from "./mascot.module.css";
+import photos from "./photos.json";
 
 /**
- * Sourabh Sir, the Design pages' mascot. One picture (public/mascot/sourabh-front.png), 120px tall (80px on phones), animated in CSS
- * (mascot.module.css); the script only moves him (one requestAnimationFrame loop, stopped while the tab is hidden).
+ * Sourabh Sir, the Design pages' mascot, as a flipbook of real photos (public/mascot/photos/, made by scripts/prepare-mascot-photos.mjs,
+ * which also lists them in photos.json). One <img> shows the current frame; a sequence swaps frames a few times a second. The script
+ * only moves him (one requestAnimationFrame loop, stopped while the tab is hidden).
  *
- *   0–5 s    sits on the top edge of the page's first card, 60% across the content; says "Hii! 👋" after 2 s.
- *   then     walks along that edge (55px a second) between the sidebar and the cards' right edge, mirrored when going left; at each
- *            end he waits a moment and turns. Every 8–12 s he says hello (2 s) without stopping.
- *   click    a grumble for 2 s.   hover   stops and winks until the pointer leaves.
- *   request  when a design request is sent (the request form fires "design:request-submitted"), he runs to the middle of the screen,
- *            grows to 180px, jumps for joy and says "We'll get right back!" for 3 s, then shrinks and goes back to walking.
- *   phones   he stays in the bottom-right corner (hello, click and the request celebration still work).
+ *   0–5 s    "sitting" on the top edge of the page's first card, 60% across the content; "Hii! 👋" after 2 s.
+ *   then     walks along that edge at 55px a second between 230px and 140px before the card's right edge, in profile, facing his way.
+ *            Every 10–15 s, at random: a WAVE (stops, waves 2 s, "Hii! 👋") or a SPIN (stops, turns round once, ~1 s).
+ *   click    stops and grumbles for 2 s.   hover   stops and winks until the pointer leaves.
+ *   request  when a design request is sent (the request form fires "design:request-submitted"): celebrates, runs to the middle of the
+ *            screen, grows to 180px, "We'll get right back!" for 3 s, then shrinks and walks again.
+ *   phones   80px in the bottom-right corner.
  *
- * The layer never takes clicks (only he does); he never goes under the hub's top bar or below the screen.
+ * Sequences are built from the frames' names: sit*, walk* (walk-left* for going left, else mirrored), wave*, happy* / celebrate*, idle /
+ * stand / front, and the turn (spin1…spin8, or front / side-right / back / side-left in their places). A sequence with no frames of its
+ * own uses the nearest one there is (the front, the profiles, the turn), and the console says which photos would make it better.
  */
 
-/**
- * The puppet, put together from the body parts cut out of the character sheet (public/mascot/parts/, scripts/extract-mascot-parts.mjs).
- * Laid out in the parts' own pixels on a NATIVE_W × NATIVE_H board, then scaled to his height. Drawn in this order (later on top): each
- * foot under its trouser leg and moving with it, the arms under the sleeves, the torso, the head over the collar. Joints: the neck (head),
- * the shoulders (arms), the hips (legs).
- */
-const NATIVE_W = 112;
-const NATIVE_H = 294;
-const RATIO = NATIVE_W / NATIVE_H; // his width / height
-const PART = (name: string) => `/mascot/parts/${name}.png`;
-type Img = { src: string; x: number; y: number; w: number; h: number };
-const LEGS: { key: "legL" | "legR"; x: number; y: number; w: number; h: number; leg: Img; foot: Img }[] = [
-  { key: "legL", x: 28, y: 168, w: 28, h: 126, leg: { src: PART("leg-left"), x: 0, y: 0, w: 28, h: 103 }, foot: { src: PART("foot-left"), x: -9, y: 86, w: 33, h: 36 } },
-  { key: "legR", x: 56, y: 168, w: 26, h: 126, leg: { src: PART("leg-right"), x: 0, y: 0, w: 26, h: 103 }, foot: { src: PART("foot-right"), x: 0, y: 86, w: 33, h: 36 } },
-];
-const ARMS: { key: "armL" | "armR"; img: Img }[] = [
-  { key: "armL", img: { src: PART("arm-left"), x: 9, y: 104, w: 26, h: 84 } },
-  { key: "armR", img: { src: PART("arm-right"), x: 78, y: 104, w: 24, h: 84 } },
-];
-const TORSO: Img = { src: PART("torso"), x: 9, y: 80, w: 94, h: 96 };
-// His own face (from the proper character picture; the sheet's head is a different face), hair to beard, over the shirt's neckline.
-const HEAD: Img = { src: PART("head"), x: 14, y: 0, w: 84, h: 94 };
-const SIZE = 120;
+const DIR = "/mascot/photos/";
+const FRAMES: string[] = photos.frames;
+const RATIO = photos.ratio; // the frames' width / height (all frames share one box)
+const FALLBACK = "/mascot/sourabh-front.png";
+
+type Anim = "sitting" | "idle" | "walking" | "waving" | "spinning" | "celebrating";
+type Sequence = { frames: string[]; fps: number; loop: boolean; /** Mirror the frames when he faces left (they face right). */ mirrorLeft?: boolean };
+
+const num = (f: string) => Number(f.match(/(\d+)/)?.[1] ?? 0);
+const named = (...prefixes: string[]) =>
+  FRAMES.filter((f) => prefixes.some((p) => new RegExp(`^${p}([-_ ]?\\d+)?\\.(png|webp|jpe?g)$`, "i").test(f) || new RegExp(`^${p}-[a-z0-9-]+\\.(png|webp|jpe?g)$`, "i").test(f)))
+    .sort((a, b) => num(a) - num(b) || a.localeCompare(b));
+const first = (...names: string[]) => names.find((n) => FRAMES.includes(n));
+
+/** The turn: spin1…spin8, with the angle photos standing in for the ones not there (0° front, 90° right, 180° back, 270° left). */
+const TURN = [["spin1.png", "front.png"], ["spin2.png"], ["spin3.png", "side-right.png"], ["spin4.png"], ["spin5.png", "back.png"], ["spin6.png"], ["spin7.png", "side-left.png"], ["spin8.png"]]
+  .map((alts) => first(...alts))
+  .filter((f): f is string => !!f);
+const IDLE = first("idle.png", "stand.png", "front.png");
+const one = (f: string | undefined) => (f ? [f] : []);
+const or = (...lists: string[][]) => lists.find((l) => l.length) ?? [];
+
+const WALK = named("walk", "step").filter((f) => !/left/i.test(f));
+const WALK_LEFT = named("walk-left");
+const SEQ: Record<Anim, Sequence> = {
+  sitting: { frames: or(named("sit", "sitting"), one(IDLE)), fps: 2, loop: true },
+  idle: { frames: or(one(IDLE), one(FRAMES[0])), fps: 2, loop: true },
+  walking: { frames: or(WALK, one(first("side-right.png")), one(IDLE)), fps: 6, loop: true, mirrorLeft: true },
+  waving: { frames: or(named("wave", "waving"), one(IDLE)), fps: 4, loop: true },
+  spinning: { frames: or(TURN, one(IDLE)), fps: 8, loop: true },
+  celebrating: { frames: or([...named("happy", "celebrate"), ...named("wave")], TURN, one(IDLE)), fps: 5, loop: true },
+};
+/** Walking left: its own frames (walk-left*), else the left profile when there is no walking cycle; else the walking frames mirrored. */
+const WALK_LEFT_FRAMES = or(WALK_LEFT, WALK.length ? [] : one(first("side-left.png")));
+
+const src = (f: string | undefined) => (f ? `${DIR}${f}` : FALLBACK);
+
+const SIZE = 130;
 const PHONE_SIZE = 80;
 const BIG_SIZE = 180;
 const SIT_MS = 5000;
 const GREET_AT_MS = 2000;
 const GREET_MS = 2500;
 const SAY_MS = 2000;
+const WAVE_MS = 2000;
+const SPIN_MS = 1000;
 const CELEBRATE_MS = 3000;
 const WALK_SPEED = 55;
 const RUN_SPEED = 150;
 const TURN_PAUSE_MS = 300;
 const TOP_MIN = 60;
-/** How far above the card's top edge his top is: sitting (legs cross into the card) and walking (feet on the edge). */
-const SIT_ABOVE = 70;
-const WALK_ABOVE = 110;
+/** How far above the card's top edge his top is: "sitting" (legs cross into the card) and walking (feet on the edge). */
+const SIT_ABOVE = 76;
+const WALK_ABOVE = 119;
 
-const WALK_LINES = ["Hii! 👋", "Hey there! 😊", "Design karo! 🎨", "Dekh raha hoon! 👀", "Achha kaam! 👍"];
 const CLICK_LINES = ["Mujhe disturb mat karo! 😤", "Busy hoon main! 💼", "Kya chahiye? 🤔"];
 const pick = (xs: string[]) => xs[Math.floor(Math.random() * xs.length)];
-
 
 /** The event the request form fires once a request has been accepted. */
 export const DESIGN_REQUEST_SENT = "design:request-submitted";
 
-type Look = "sit" | "walk" | "stand" | "run" | "happy";
 type Bubble = { text: string; big?: boolean };
-type Mode = "sit" | "walk" | "pause" | "say" | "run" | "celebrate" | "return";
+type Mode = "sit" | "walk" | "pause" | "say" | "wave" | "spin" | "run" | "celebrate" | "return";
 
 /** A media query, followed live (false on the server). */
 function useMedia(query: string): boolean {
@@ -82,16 +99,11 @@ function useMedia(query: string): boolean {
   );
 }
 
-/**
- * The first white card of the page's content (not the sidebar): where he sits and walks. Its top edge and its right edge (he never walks
- * past the cards into the empty margin). Without a card: a line 200px down, and the right edge of the content's max-width box (or the
- * screen less 300px).
- */
+/** The first white card of the page's content (not the sidebar): its top edge and right edge. Without one: 200px down, a guess at the right. */
 function cardBox(): { top: number; right: number } {
   const main = document.querySelector("main") ?? document.body;
   const h1 = main.querySelector("h1")?.getBoundingClientRect();
-  const found = main.querySelectorAll<HTMLElement>("section, .rounded-xl, .rounded-lg, .bg-white, [class*='card']");
-  for (const el of found) {
+  for (const el of main.querySelectorAll<HTMLElement>("section, .rounded-xl, .rounded-lg, .bg-white, [class*='card']")) {
     if (el.closest("aside, nav, header")) continue;
     const r = el.getBoundingClientRect();
     if (r.width >= 240 && r.height >= 40 && (!h1 || r.top >= h1.bottom - 1)) return { top: r.top, right: r.right };
@@ -100,10 +112,9 @@ function cardBox(): { top: number; right: number } {
   return { top: 200, right: box && box.width >= 240 ? box.right : window.innerWidth - 300 };
 }
 
-/** Where he may walk (his left side): from just past the sidebar (230px) to 140px before the cards' right edge. */
+/** Where he may walk (his left side): from just past the sidebar to 140px before the cards' right edge. */
 const LEFT_BOUND = 230;
-const RIGHT_GAP = 140;
-const walkBounds = (right: number) => ({ lo: LEFT_BOUND, hi: Math.max(LEFT_BOUND, right - RIGHT_GAP) });
+const walkBounds = (right: number) => ({ lo: LEFT_BOUND, hi: Math.max(LEFT_BOUND, right - 140) });
 
 /** The content area (right of the sidebar). */
 function contentBox(): { left: number; width: number } {
@@ -112,26 +123,29 @@ function contentBox(): { left: number; width: number } {
   return { left: r.left, width: r.width || window.innerWidth };
 }
 
+const ANIM_OF: Record<Mode, Anim> = {
+  sit: "sitting", walk: "walking", pause: "idle", say: "idle", wave: "waving", spin: "spinning", run: "celebrating", celebrate: "celebrating", return: "walking",
+};
+
 export function Mascot() {
   const layer = useRef<HTMLDivElement>(null);
   const phone = useMedia("(max-width: 767px)");
   const still = useMedia("(prefers-reduced-motion: reduce)");
 
-  const [look, setLook] = useState<Look>("sit");
+  const [anim, setAnim] = useState<Anim>("sitting");
   const [dir, setDir] = useState<1 | -1>(1);
   const [big, setBig] = useState(false);
   const [bubble, setBubble] = useState<Bubble | null>(null);
   const [bubbleOn, setBubbleOn] = useState(false);
-  const [paused, setPaused] = useState(false);
   const [hover, setHover] = useState(false);
+  /** The flipbook's page: which sequence it belongs to, and the frame. */
+  const [page, setPage] = useState<{ key: string; i: number }>({ key: "", i: 0 });
 
-  // Live state for the loop (changed by events, read every frame).
-  const s = useRef({ mode: "sit" as Mode, x: 0, y: Number.NaN, dir: 1 as 1 | -1, until: 0, nextHi: 0, started: 0, hover: false, size: SIZE });
+  const s = useRef({ mode: "sit" as Mode, x: 0, y: Number.NaN, dir: 1 as 1 | -1, until: 0, nextEvent: 0, started: 0, hover: false, size: SIZE });
   const hideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  /** What the bubble is saying now (null when it is hidden), so the hover wink never covers or cuts short another line. */
+  /** What the bubble is saying now (null when hidden), so the hover wink never covers or cuts short another line. */
   const saying = useRef<string | null>(null);
 
-  /** Shows a bubble for `ms` (0 = until hidden), fading in and out. */
   const say = useRef((b: Bubble, ms: number) => {
     if (hideTimer.current) clearTimeout(hideTimer.current);
     saying.current = b.text;
@@ -150,6 +164,41 @@ export function Mascot() {
 
   const base = phone ? PHONE_SIZE : SIZE;
   const size = big ? BIG_SIZE : base;
+  // Hover holds him still, facing you.
+  const shown: Anim = hover && (anim === "walking" || anim === "sitting") ? "idle" : anim;
+  const goingLeft = dir === -1 && shown === "walking";
+  const seq = SEQ[shown];
+  const frames = goingLeft && WALK_LEFT_FRAMES.length ? WALK_LEFT_FRAMES : seq.frames;
+  const mirror = goingLeft && !WALK_LEFT_FRAMES.length && !!seq.mirrorLeft;
+  const key = `${shown}:${goingLeft ? "L" : "R"}`;
+  const frame = frames[(page.key === key ? page.i : 0) % Math.max(1, frames.length)];
+
+  // Preload every frame once, so a swap never flickers. Says in the console which photos would make him livelier.
+  useEffect(() => {
+    for (const f of FRAMES) {
+      const img = new window.Image();
+      img.src = src(f);
+    }
+    const missing = [
+      !named("sit", "sitting").length && "sit.png (or sit1.png, sit2.png …)",
+      !WALK.length && "walk1.png, walk2.png … (a walking cycle, facing right)",
+      !named("wave", "waving").length && "wave1.png, wave2.png",
+      !named("happy", "celebrate").length && "happy.png",
+    ].filter(Boolean);
+    if (!FRAMES.length) console.info(`[mascot] no photos in public/mascot/photos/: using ${FALLBACK} for everything.`);
+    if (missing.length) console.info(`[mascot] For more life, add to Photos/ and run scripts/prepare-mascot-photos.mjs: ${missing.join("; ")}.`);
+  }, []);
+
+  // The flipbook: turn the page every 1/fps seconds while the sequence has more than one frame (and motion is welcome).
+  useEffect(() => {
+    if (still || frames.length <= 1) return;
+    let i = 0;
+    const t = setInterval(() => {
+      i = seq.loop ? (i + 1) % frames.length : Math.min(i + 1, frames.length - 1);
+      setPage({ key, i });
+    }, 1000 / seq.fps);
+    return () => clearInterval(t);
+  }, [key, frames, seq, still]);
 
   // The loop: where he is and what he is doing.
   useEffect(() => {
@@ -161,24 +210,18 @@ export function Mascot() {
     let last = 0;
     let greeted = false;
     const place = () => {
-      const h = st.size;
-      const y = Math.max(TOP_MIN, Math.min(window.innerHeight - h, st.y));
+      const y = Math.max(TOP_MIN, Math.min(window.innerHeight - st.size, st.y));
       el.style.transform = `translate3d(${Math.round(st.x)}px, ${Math.round(y)}px, 0)`;
     };
     const setMode = (m: Mode, now: number) => {
       st.mode = m;
-      if (m === "walk") setLook("walk");
-      else if (m === "sit") setLook("sit");
-      else if (m === "run" || m === "return") setLook("run");
-      else if (m === "celebrate") setLook("happy");
-      else setLook("stand");
-      if (m === "walk") st.nextHi = Math.max(st.nextHi, now + 8000 + Math.random() * 4000);
+      setAnim(ANIM_OF[m]);
+      if (m === "walk") st.nextEvent = Math.max(st.nextEvent, now + 10000 + Math.random() * 5000);
     };
     const turn = (d: 1 | -1) => {
       st.dir = d;
       setDir(d);
     };
-    /** Moves toward (tx, ty) at `speed`; true once there. */
     const toward = (tx: number, ty: number, speed: number, dt: number) => {
       const dx = tx - st.x;
       const dy = ty - st.y;
@@ -195,25 +238,19 @@ export function Mascot() {
       return false;
     };
 
-    const frame = (now: number) => {
+    const frameStep = (now: number) => {
       if (!st.started) st.started = now;
       const dt = last ? Math.min(0.1, (now - last) / 1000) : 0;
       last = now;
       const w = st.size * RATIO;
       const card = cardBox();
-      const edge = card.top;
       const bounds = walkBounds(card.right);
-      const walkY = edge - WALK_ABOVE * (base / SIZE);
+      const walkY = card.top - WALK_ABOVE * (base / SIZE);
 
-      if (phone) {
-        // Phones: in the corner, standing.
-        if (st.mode !== "run" && st.mode !== "celebrate" && st.mode !== "return") {
-          st.x = window.innerWidth - w - 16;
-          st.y = window.innerHeight - st.size - 16;
-        }
+      if (phone && st.mode !== "run" && st.mode !== "celebrate" && st.mode !== "return") {
+        st.x = window.innerWidth - w - 16;
+        st.y = window.innerHeight - st.size - 16;
       }
-
-      // Hello, 2 s in.
       if (!greeted && now - st.started >= GREET_AT_MS) {
         greeted = true;
         if (st.mode === "sit" || phone) say.current({ text: "Hii! 👋" }, GREET_MS);
@@ -223,26 +260,31 @@ export function Mascot() {
         case "sit": {
           if (!phone) {
             const c = contentBox();
-            // 60% across the content, kept over the card (never in the margin past it).
             st.x = Math.max(bounds.lo, Math.min(bounds.hi, c.left + c.width * 0.6));
-            st.y = edge - SIT_ABOVE;
+            st.y = card.top - SIT_ABOVE;
           }
           if (!phone && !still && now - st.started >= SIT_MS) setMode("walk", now);
           break;
         }
         case "walk": {
-          // Up from sitting to the walking line over a moment (no jump), then on it.
           st.y = Math.abs(st.y - walkY) < 1 ? walkY : st.y + (walkY - st.y) * Math.min(1, dt * 8);
           if (st.hover) break;
-          if (now >= st.nextHi) {
-            // Says hello as he walks on (every 8–12 s).
-            say.current({ text: pick(WALK_LINES) }, SAY_MS);
-            st.nextHi = now + 8000 + Math.random() * 4000;
+          if (now >= st.nextEvent) {
+            // A wave (with hello) or a spin, at random.
+            if (Math.random() < 0.5) {
+              setMode("wave", now);
+              st.until = now + WAVE_MS;
+              say.current({ text: "Hii! 👋" }, WAVE_MS);
+            } else {
+              setMode("spin", now);
+              st.until = now + SPIN_MS;
+            }
+            st.nextEvent = now + 10000 + Math.random() * 5000;
+            break;
           }
-          const { lo, hi } = bounds;
           st.x += st.dir * WALK_SPEED * dt;
-          if (st.x >= hi || st.x <= lo) {
-            st.x = Math.max(lo, Math.min(hi, st.x));
+          if (st.x >= bounds.hi || st.x <= bounds.lo) {
+            st.x = Math.max(bounds.lo, Math.min(bounds.hi, st.x));
             setMode("pause", now);
             st.until = now + TURN_PAUSE_MS;
           }
@@ -256,8 +298,10 @@ export function Mascot() {
           }
           break;
         }
+        case "wave":
+        case "spin":
         case "say": {
-          st.y = phone ? st.y : walkY;
+          if (!phone) st.y = walkY;
           if (now >= st.until && !st.hover) setMode(phone ? "sit" : "walk", now);
           break;
         }
@@ -282,7 +326,7 @@ export function Mascot() {
           break;
         }
         case "return": {
-          const tx = phone ? window.innerWidth - base * RATIO - 16 : Math.max(LEFT_BOUND, Math.min(walkBounds(card.right).hi, st.x));
+          const tx = phone ? window.innerWidth - base * RATIO - 16 : Math.max(LEFT_BOUND, Math.min(bounds.hi, st.x));
           const ty = phone ? window.innerHeight - base - 16 : walkY;
           if (toward(tx, ty, RUN_SPEED, dt)) setMode(phone ? "sit" : "walk", now);
           break;
@@ -290,29 +334,22 @@ export function Mascot() {
       }
       if (Number.isNaN(st.y)) st.y = walkY;
       place();
-      // Reduced motion: no loop while he sits; it runs only to carry out a request's celebration and his way back.
-      if (!still || st.mode === "run" || st.mode === "celebrate" || st.mode === "return") raf = requestAnimationFrame(frame);
+      if (!still || st.mode === "run" || st.mode === "celebrate" || st.mode === "return") raf = requestAnimationFrame(frameStep);
     };
 
     const start = () => {
       cancelAnimationFrame(raf);
       last = 0;
-      raf = requestAnimationFrame(frame);
+      raf = requestAnimationFrame(frameStep);
     };
-    const onVisibility = () => {
-      setPaused(document.hidden);
-      if (document.hidden) cancelAnimationFrame(raf);
-      else start();
-    };
-    // A request was sent: run to the middle and celebrate.
+    const onVisibility = () => (document.hidden ? cancelAnimationFrame(raf) : start());
     const onSent = () => {
       if (st.mode === "run" || st.mode === "celebrate") return;
       hush.current();
       st.mode = "run";
-      setLook("run");
+      setAnim("celebrating");
       start();
     };
-    // Reduced motion: no walking loop; placed again on scroll and resize.
     const onScroll = () => {
       if (still) start();
     };
@@ -330,26 +367,22 @@ export function Mascot() {
     };
   }, [base, phone, still]);
 
-  // Hover: he stops and winks until the pointer leaves.
+  // Hover: he stops and winks (unless he is already saying something) until the pointer leaves.
   useEffect(() => {
     const st = s.current;
     st.hover = hover;
     if (hover) {
-      // A wink, unless he is already saying something (a greeting, a click line).
-      if ((st.mode === "walk" || st.mode === "sit" || st.mode === "pause" || st.mode === "say") && saying.current === null) say.current({ text: "😉" }, 0);
+      if (["walk", "sit", "pause", "say", "wave", "spin"].includes(st.mode) && saying.current === null) say.current({ text: "😉" }, 0);
     } else if (saying.current === "😉") {
       hush.current();
     }
   }, [hover]);
 
-  // Hover shows him standing; otherwise the loop's look.
-  const shown: Look = hover && (look === "walk" || look === "sit") ? "stand" : look;
-
   return (
     <div ref={layer} className={styles.layer} style={{ transform: "translate3d(-500px, -500px, 0)" }}>
       <button
         type="button"
-        className={`${styles.character} ${styles[shown]} ${paused ? styles.paused : ""}`}
+        className={styles.character}
         style={{ width: size * RATIO, height: size }}
         onClick={() => {
           const st = s.current;
@@ -358,7 +391,7 @@ export function Mascot() {
           if (st.mode === "walk" || st.mode === "pause") {
             st.mode = "say";
             st.until = performance.now() + SAY_MS;
-            setLook("stand");
+            setAnim("idle");
           }
         }}
         onMouseEnter={() => setHover(true)}
@@ -366,32 +399,8 @@ export function Mascot() {
         aria-label="Sourabh Sir"
         title="Sourabh Sir"
       >
-        <span aria-hidden className={styles.shadow} />
-        <span aria-hidden className={`${styles.step} ${styles.stepL}`} />
-        <span aria-hidden className={`${styles.step} ${styles.stepR}`} />
-        <span className={styles.puppet} style={{ width: NATIVE_W, height: NATIVE_H, transform: `scale(${size / NATIVE_H})` }}>
-          <span className={styles.flip} style={{ transform: `scaleX(${dir})` }}>
-            <span className={styles.bobber}>
-              {LEGS.map((l) => (
-                <span key={l.key} className={`${styles.part} ${styles[l.key]}`} style={{ left: l.x, top: l.y, width: l.w, height: l.h }}>
-                  <Piece img={l.foot} />
-                  <Piece img={l.leg} />
-                </span>
-              ))}
-              {ARMS.map((a) => (
-                <span key={a.key} className={`${styles.part} ${styles[a.key]}`} style={{ left: a.img.x, top: a.img.y, width: a.img.w, height: a.img.h }}>
-                  <Piece img={{ ...a.img, x: 0, y: 0 }} />
-                </span>
-              ))}
-              <span className={`${styles.part} ${styles.torso}`} style={{ left: TORSO.x, top: TORSO.y, width: TORSO.w, height: TORSO.h }}>
-                <Piece img={{ ...TORSO, x: 0, y: 0 }} />
-              </span>
-              <span className={`${styles.part} ${styles.head}`} style={{ left: HEAD.x, top: HEAD.y, width: HEAD.w, height: HEAD.h }}>
-                <Piece img={{ ...HEAD, x: 0, y: 0 }} />
-              </span>
-            </span>
-          </span>
-        </span>
+        {/* eslint-disable-next-line @next/next/no-img-element -- a flipbook: the frame swaps several times a second (all preloaded above) */}
+        <img src={src(frame)} alt="" draggable={false} className={styles.frame} style={{ height: size, width: "auto", transform: `scaleX(${mirror ? -1 : 1})` }} />
         {bubble && (
           <span role="status" className={`${styles.bubble} ${bubble.big ? styles.big : ""} ${bubbleOn ? styles.bubbleOn : ""}`}>
             {bubble.text.split("\n").map((l, i) => <span key={i} className="block">{l}</span>)}
@@ -400,9 +409,4 @@ export function Mascot() {
       </button>
     </div>
   );
-}
-
-/** One part's picture, placed in its part's box (in the parts' own pixels). */
-function Piece({ img }: { img: Img }) {
-  return <Image src={img.src} alt="" width={img.w} height={img.h} unoptimized draggable={false} style={{ position: "absolute", left: img.x, top: img.y, width: img.w, height: img.h }} />;
 }

@@ -1,0 +1,12 @@
+{
+  "frames": [
+    "back.png",
+    "front.png",
+    "side-left.png",
+    "side-right.png",
+    "spin2.png",
+    "spin4.png",
+    "spin6.png"
+  ],
+  "ratio": 0.4207
+}
