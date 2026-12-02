@@ -49,8 +49,8 @@ export const DESIGN_REQUEST_SENT = "design:request-submitted";
 
 const DIR = "/mascot/photos/";
 const RIG = "/mascot/rig/"; // the profile and front photos with the arm separated (scripts/prepare-mascot-rig.mjs)
-const F = { front: "front.png", q45: "spin2.png", right: "side-right.png", backR: "spin4.png", back: "back.png", backL: "spin6.png", left: "side-left.png" };
-const RATIO = 168 / 400; // every frame's width / height (one common box)
+const F = { front: "front.webp", q45: "spin2.webp", right: "side-right.webp", backR: "spin4.webp", back: "back.webp", backL: "spin6.webp", left: "side-left.webp" };
+const RATIO = 337 / 800; // every frame's width / height (one common box; 800px tall, so he stays sharp even zoomed in)
 /**
  * Walking, in each profile: the body (the photo without its near arm) gives the torso and both legs; the arm picture gives the near arm
  * and, shaded behind the body, the far arm. So there are exactly two arms and two legs. Shares of the frame's height / width:
@@ -82,7 +82,7 @@ const WAVE_FORE_START = 0.425;
  * His face, a little larger than the photo's (the frame is small): the head (hair to chin, above the collar) is drawn again over itself,
  * scaled from the neck. Where the neck is, per frame (x%), and how much larger.
  */
-const HEAD_SCALE = 1.5;
+const HEAD_SCALE = 1.3; // the frames are sharp (800px), so the face reads well without stretching it further
 const HEAD_CUT_Y = 0.2;
 /** How long one photo takes to give way to the next in a turn (ms). */
 const FADE_MS = 150;
@@ -256,7 +256,7 @@ export function DesignerMascot({ enabled = true }: { enabled?: boolean }) {
   // Preload every frame, and say once which pictures would complete him.
   useEffect(() => {
     if (off) return;
-    for (const src of [...ALL_FRAMES.map((f) => DIR + f), ...["side-right", "side-left", "front"].flatMap((n) => [`${RIG}${n}-body.png`, `${RIG}${n}-arm.png`])]) {
+    for (const src of [...ALL_FRAMES.map((f) => DIR + f), ...["side-right", "side-left", "front"].flatMap((n) => [`${RIG}${n}-body.webp`, `${RIG}${n}-arm.webp`])]) {
       const img = new window.Image();
       img.src = src;
     }
@@ -484,11 +484,11 @@ export function DesignerMascot({ enabled = true }: { enabled?: boolean }) {
       {v.wave && v.src === F.front ? (
         <>
           {/* the body without its right arm, the arm raised from the shoulder, the head */}
-          {img(`${RIG}front-body.png`)}
+          {img(`${RIG}front-body.webp`)}
           <div className={`${styles.piece} ${v.wave === "up" ? styles.waving : styles.lowering}`} style={{ transformOrigin: WAVE_SHOULDER }}>
-            <div className={styles.piece} style={{ clipPath: `inset(0 0 ${(1 - WAVE_UPPER_END) * 100}% 0)` }}>{img(`${RIG}front-arm.png`)}</div>
+            <div className={styles.piece} style={{ clipPath: `inset(0 0 ${(1 - WAVE_UPPER_END) * 100}% 0)` }}>{img(`${RIG}front-arm.webp`)}</div>
             <div className={`${styles.piece} ${styles.waveFore}`} style={{ clipPath: `inset(${WAVE_FORE_START * 100}% 0 0 0)`, transformOrigin: WAVE_ELBOW }}>
-              {img(`${RIG}front-arm.png`)}
+              {img(`${RIG}front-arm.webp`)}
             </div>
           </div>
           {head(DIR + F.front, F.front)}
@@ -504,8 +504,8 @@ export function DesignerMascot({ enabled = true }: { enabled?: boolean }) {
 
   const side = view.kind === "walk" ? view.side : "right";
   const sideFrame = side === "left" ? F.left : F.right;
-  const body = `${RIG}side-${side}-body.png`;
-  const arm = `${RIG}side-${side}-arm.png`;
+  const body = `${RIG}side-${side}-body.webp`;
+  const arm = `${RIG}side-${side}-arm.webp`;
   const joints = ARM_JOINTS[side];
   /** An arm (the arm picture) turning at the shoulder, its forearm and hand turning again at the elbow. */
   const armRig = (ref: React.RefObject<HTMLDivElement | null>, foreRef: React.RefObject<HTMLDivElement | null>, far: boolean) => (

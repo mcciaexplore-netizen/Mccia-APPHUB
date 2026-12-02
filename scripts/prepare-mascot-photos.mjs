@@ -1,9 +1,10 @@
 // Prepares Sourabh Sir's photo frames for the mascot's flipbook (src/components/mascot/DesignerMascot.tsx): takes the photos in a folder, makes
 // the teal backdrop transparent, crops every frame to the SAME box (the union of where he is in all of them, so he keeps his size and
-// place from frame to frame), scales them to 400 px tall and saves them to public/mascot/photos/ under the names the mascot looks for.
+// place from frame to frame), scales them to 800 px tall (sharp even when the page is zoomed in) and saves them to public/mascot/photos/
+// as WebP (transparent, a fraction of the size of PNG) under the names the mascot looks for.
 // The mascot (src/components/mascot/DesignerMascot.tsx) uses them by these names.
 //
-//   node scripts/prepare-mascot-photos.mjs [Photos]
+//   node scripts/prepare-mascot-photos.mjs [photos]      (then: node scripts/prepare-mascot-rig.mjs)
 //
 // Names: give the photos the names below (or edit NAMES) — sit*.png, walk*.png, wave*.png, spin*.png, happy*.png, idle.png, front.png …
 // The photos from 2 December 2026 are a turnaround (he stands; front, back and both sides), named here by angle for the spin.
@@ -11,21 +12,22 @@
 import sharp from "sharp";
 import { mkdir, readdir } from "node:fs/promises";
 
-const from = process.argv[2] ?? "Photos";
+const from = process.argv[2] ?? "photos";
 const out = "public/mascot/photos";
-const HEIGHT = 400;
+const HEIGHT = 800;
 
 /** Source file → frame name. Files not listed keep their own name (lower case). */
 const NAMES = {
-  "c3fa14be-03d2-4881-a397-d4186383ab7d.png": "front.png", //   0°: facing you
-  "1f5eaf13-1431-450c-aaf4-00310ecdc627.png": "spin2.png", //  45°: turning to his left
-  "a69f2b8b-c9fb-4f25-bb94-2384ed483204.png": "side-right.png", //  90°: facing right
-  "6fdb136e-e776-468c-a250-170b10708634.png": "spin4.png", // 135°: back, looking right
-  "c9217e31-e672-4e34-8923-2ad9c4857bb8.png": "back.png", // 180°
-  "975d5922-9e65-4373-80c8-4f57b680b347.png": "spin6.png", // 225°: back, looking left
-  "b98234c2-0557-4c31-b94d-b0dc6eaac752.png": "side-left.png", // 270°: facing left
+  "7.png": "front.webp", //   0°: facing you
+  "6.png": "spin2.webp", //  45°: turning to his left
+  "4.png": "side-right.webp", //  90°: facing right
+  "8.png": "spin4.webp", // 135°: back, looking right
+  "5.png": "back.webp", // 180°
+  "1.png": "spin6.webp", // 225°: back, looking left
+  "3.png": "side-left.webp", // 270°: facing left
 };
-const SKIP = new Set(["bestfit.png"]); // a screenshot of the idea, not a frame
+// Only the turnaround photos are frames: 2.png is a screenshot of the idea, the "sourabh sir" pictures are the cartoon character.
+const isFrame = (f) => Object.hasOwn(NAMES, f);
 
 /** The teal backdrop (and the floor's soft shadow on it): flood-filled from the edges, plus any clearly teal pixel inside. */
 async function cutOut(file) {
@@ -64,7 +66,7 @@ async function cutOut(file) {
   return { data, w, h, box: { x0, y0, x1, y1 } };
 }
 
-const files = (await readdir(from)).filter((f) => /\.(png|jpe?g|webp)$/i.test(f) && !SKIP.has(f)).sort();
+const files = (await readdir(from)).filter(isFrame).sort();
 if (!files.length) throw new Error(`no photos in ${from}`);
 const cut = [];
 for (const f of files) {
@@ -86,11 +88,11 @@ console.log(`common box ${region.width} × ${region.height} at ${left},${top}`);
 await mkdir(out, { recursive: true });
 const frames = [];
 for (const c of cut) {
-  const name = NAMES[c.f] ?? c.f.toLowerCase();
+  const name = NAMES[c.f];
   const info = await sharp(c.data, { raw: { width: c.w, height: c.h, channels: 4 } })
     .extract(region)
-    .resize({ height: HEIGHT })
-    .png({ compressionLevel: 9 })
+    .resize({ height: HEIGHT, kernel: "lanczos3" })
+    .webp({ quality: 92, alphaQuality: 100, effort: 6, smartSubsample: true })
     .toFile(`${out}/${name}`);
   frames.push(name);
   console.log(`  ${name}  ${info.width} × ${info.height}  ${(info.size / 1024).toFixed(0)} KB`);
