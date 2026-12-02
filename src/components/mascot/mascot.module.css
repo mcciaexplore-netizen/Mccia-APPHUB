@@ -1,6 +1,7 @@
 /*
- * Sourabh Sir, the Design pages' mascot (Mascot.tsx): one picture (public/mascot/sourabh-front.png), moved by the script and animated by
- * the CSS here. The layer never takes clicks; only the character does.
+ * Sourabh Sir, the Design pages' mascot (Mascot.tsx): a flipbook of real photos, one <img> whose frame the script swaps. The photos show
+ * the pose, so the frame itself is never transformed (only mirrored when a right-facing walk goes left). The layer never takes clicks;
+ * only the character does.
  */
 
 .layer {
@@ -14,254 +15,25 @@
 
 .character {
   position: relative;
-  display: block;
+  display: flex;
+  justify-content: center;
+  align-items: flex-end;
   pointer-events: auto;
   cursor: pointer;
   background: none;
   border: 0;
   padding: 0;
-  transition: width 0.4s ease, height 0.4s ease;
 }
 
-/*
- * The puppet: separate body-part pictures (public/mascot/parts/) laid out in their own pixels and scaled to his height (Mascot.tsx). Each
- * part turns about its own joint: the head about the neck, the arms about the shoulders, each leg (with its foot) about the hip.
- */
-.puppet {
-  position: absolute;
-  left: 0;
-  top: 0;
-  transform-origin: 0 0;
-  transition: transform 0.4s ease;
-  filter: drop-shadow(0 4px 6px rgba(15, 23, 42, 0.25));
-}
-/* Mirrored as a whole when he walks left. */
-.flip {
-  position: absolute;
-  inset: 0;
-}
-.bobber {
-  position: absolute;
-  inset: 0;
-  transform-origin: 50% 100%;
-}
-.part {
-  position: absolute;
-  will-change: transform;
-}
-.part img {
+/* One frame of the flipbook: no fade between frames. */
+.frame {
+  display: block;
   max-width: none;
   user-select: none;
   -webkit-user-drag: none;
-}
-.head {
-  transform-origin: 50% 95%; /* the neck */
-}
-.torso {
-  transform-origin: 50% 100%;
-}
-.armL,
-.armR {
-  transform-origin: 50% 6%; /* the shoulder, inside the sleeve */
-}
-.legL,
-.legR {
-  transform-origin: 50% 2%; /* the hip */
-}
-
-/* ── Sitting: legs dangling (in turn), head looking about, body bobbing ───────────────── */
-.sit .bobber {
-  animation: torsoIdle 2s ease-in-out infinite;
-}
-.sit .head {
-  animation: headIdle 3s ease-in-out infinite;
-}
-.sit .legL {
-  animation: legDangle 1.5s ease-in-out infinite alternate;
-}
-.sit .legR {
-  animation: legDangle 1.5s ease-in-out infinite alternate-reverse;
-}
-@keyframes torsoIdle {
-  0%, 100% { transform: translateY(0) rotate(0deg); }
-  50% { transform: translateY(-2px) rotate(1deg); }
-}
-@keyframes headIdle {
-  0%, 100% { transform: rotate(0deg); }
-  30% { transform: rotate(-5deg); }
-  70% { transform: rotate(5deg); }
-}
-@keyframes legDangle {
-  from { transform: rotate(-12deg); }
-  to { transform: rotate(12deg); }
-}
-
-/*
- * ── Walking: 0.6s a stride. Seen from the front a walking leg lifts rather than swinging sideways (opposite ±25° swings cross the legs
- * like a jumping jack), so each leg, foot and all, lifts in turn; each arm swings forward as the other leg lifts; the head turns
- * left and right; the body rises a little with each step.
- */
-.walk .bobber {
-  animation: torsoBob 0.3s ease-in-out infinite alternate;
-}
-.walk .head {
-  animation: headTurn 3s ease-in-out infinite;
-}
-.walk .legL {
-  animation: legLeftWalk 0.6s ease-in-out infinite;
-}
-.walk .legR {
-  animation: legRightWalk 0.6s ease-in-out infinite;
-}
-.walk .armL {
-  animation: armLeftWalk 0.6s ease-in-out infinite;
-}
-.walk .armR {
-  animation: armRightWalk 0.6s ease-in-out infinite;
-}
-@keyframes torsoBob {
-  from { transform: translateY(0); }
-  to { transform: translateY(-3px); }
-}
-@keyframes headTurn {
-  0%, 100% { transform: rotate(0deg); }
-  25% { transform: rotate(-12deg); }
-  75% { transform: rotate(12deg); }
-}
-@keyframes legLeftWalk {
-  0%, 50%, 100% { transform: translateY(0) rotate(0deg) scaleY(1); }
-  25% { transform: translateY(-8px) rotate(6deg) scaleY(0.94); }
-}
-@keyframes legRightWalk {
-  0%, 50%, 100% { transform: translateY(0) rotate(0deg) scaleY(1); }
-  75% { transform: translateY(-8px) rotate(-6deg) scaleY(0.94); }
-}
-@keyframes armLeftWalk {
-  0%, 50%, 100% { transform: rotate(0deg); }
-  75% { transform: rotate(14deg); }
-  25% { transform: rotate(-6deg); }
-}
-@keyframes armRightWalk {
-  0%, 50%, 100% { transform: rotate(0deg); }
-  25% { transform: rotate(-14deg); }
-  75% { transform: rotate(6deg); }
-}
-
-/* Running to the middle after a request is sent: the same stride, faster. */
-.run .bobber {
-  animation: torsoBob 0.18s ease-in-out infinite alternate;
-}
-.run .legL {
-  animation: legLeftWalk 0.35s ease-in-out infinite;
-}
-.run .legR {
-  animation: legRightWalk 0.35s ease-in-out infinite;
-}
-.run .armL {
-  animation: armLeftWalk 0.35s ease-in-out infinite;
-}
-.run .armR {
-  animation: armRightWalk 0.35s ease-in-out infinite;
-}
-
-/* ── His shadow on the ground: still when he stands, shifting with his weight as he walks ───── */
-.shadow {
-  position: absolute;
-  bottom: -4px;
-  left: 50%;
-  transform: translateX(-50%);
-  width: 40px;
-  height: 8px;
-  border-radius: 50%;
-  background: rgba(0, 0, 0, 0.15);
-  pointer-events: none;
-  z-index: -1; /* behind his feet */
-}
-.sit .shadow {
-  display: none;
-}
-.walk .shadow,
-.run .shadow {
-  animation: shadowPulse 0.6s ease-in-out infinite;
-}
-@keyframes shadowPulse {
-  0%, 100% { width: 40px; opacity: 0.15; }
-  50% { width: 30px; opacity: 0.25; }
-}
-
-/* ── Footsteps: a small dot by one foot, then the other, each fading in 0.5s ──────────────── */
-.step {
-  position: absolute;
-  bottom: -3px;
-  width: 6px;
-  height: 4px;
-  border-radius: 50%;
-  background: rgba(0, 0, 0, 0.28);
-  opacity: 0;
-  pointer-events: none;
-  z-index: -1;
-}
-.stepL {
-  left: calc(50% - 12px);
-}
-.stepR {
-  left: calc(50% + 6px);
-}
-.walk .stepL {
-  animation: footstep 0.6s ease-out infinite;
-}
-.walk .stepR {
-  animation: footstep 0.6s ease-out 0.3s infinite;
-}
-@keyframes footstep {
-  0% { opacity: 0.9; transform: scale(1); }
-  83% { opacity: 0; transform: scale(1.4); }
-  100% { opacity: 0; }
-}
-
-/* Standing (saying something, hovered, at the end of a walk, on a phone): a gentle bob, the head looking about. */
-.stand .bobber {
-  animation: torsoIdle 2s ease-in-out infinite;
-}
-.stand .head {
-  animation: headIdle 3s ease-in-out infinite;
-}
-
-/* After a request is sent: two happy jumps, legs kicking. */
-.happy .bobber {
-  animation: happyBounce 0.6s ease 2;
-}
-.happy .legL,
-.happy .legR {
-  animation: legDangle 0.3s ease-in-out 4 alternate;
-}
-.happy .armL {
-  animation: cheerLeft 0.6s ease-in-out 2;
-}
-.happy .armR {
-  animation: cheerRight 0.6s ease-in-out 2;
-}
-@keyframes cheerLeft {
-  0%, 100% { transform: rotate(0deg); }
-  50% { transform: rotate(60deg); }
-}
-@keyframes cheerRight {
-  0%, 100% { transform: rotate(0deg); }
-  50% { transform: rotate(-60deg); }
-}
-@keyframes happyBounce {
-  0%, 100% { transform: translateY(0); }
-  25% { transform: translateY(-15px); }
-  50% { transform: translateY(0); }
-  75% { transform: translateY(-8px); }
-}
-
-/* Hidden tab: everything holds still. */
-.paused .bobber,
-.paused .part,
-.paused .shadow,
-.paused .step {
-  animation-play-state: paused;
+  image-rendering: auto;
+  filter: drop-shadow(0 4px 6px rgba(0, 0, 0, 0.15));
+  transition: none;
 }
 
 /* ── The speech bubble: above his head, tail pointing down at him, fading in and out ─────── */
@@ -307,6 +79,5 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .bobber, .part, .bubble, .shadow, .step { animation: none !important; }
-  .puppet, .bubble { transition: none; }
+  .bubble { transition: none; }
 }
