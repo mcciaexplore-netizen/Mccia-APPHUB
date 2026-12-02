@@ -5,84 +5,48 @@ import Image from "next/image";
 import styles from "./mascot.module.css";
 
 /**
- * Sourabh Sir, the Design pages' mascot (public/mascot/, cut out of the character sheet).
+ * Sourabh Sir, the Design pages' mascot. One picture (public/mascot/sourabh-front.png), 120px tall (80px on phones), animated in CSS
+ * (mascot.module.css); the script only moves him (one requestAnimationFrame loop, stopped while the tab is hidden).
  *
- * He is put together from pieces of one picture: head, body and legs are each the whole picture clipped to that region, turned about its
- * joint (neck, hip) by CSS animations (mascot.module.css). His hands are in his pockets in every drawing, so his arms move with his
- * shoulders rather than swinging on their own.
+ *   0–5 s    sits on the top edge of the page's first card, 60% across the content; says "Hii! 👋" after 2 s.
+ *   then     walks along that edge (55px a second) between the sidebar and the right of the screen, mirrored when going left; at each
+ *            end he waits a moment and turns. Every 8–12 s he stops, faces you and says hello for 2 s.
+ *   click    a grumble for 2 s.   hover   stops and winks until the pointer leaves.
+ *   request  when a design request is sent (the request form fires "design:request-submitted"), he runs to the middle of the screen,
+ *            grows to 180px, jumps for joy and says "We'll get right back!" for 3 s, then shrinks and goes back to walking.
+ *   phones   he stays in the bottom-right corner (hello, click and the request celebration still work).
  *
- *   First 5 seconds: he sits on the top edge of the page's first card like on a wall (the edge through his hips, his legs dangling inside
- *   the card), just after the heading's text: body bobbing, head tilting, legs swinging.
- *   Then he walks along that edge (only his feet cross it) at 60px a second, in side view (mirrored when going left), leaning forward:
- *   legs scissoring a step every 0.3s, body bouncing 5px with each step, shoulders swaying. He turns at each end of the card.
- *   130px tall (90px on phones).
- *   Click: he stops and says something for 2 seconds, then walks on. Hover: he stops and bobs until the pointer leaves.
- *   Phones (under 768px): smaller, he stays in the bottom-right corner (click still talks).
- *
- * Movement is one requestAnimationFrame loop writing the position straight to the element (no React render per frame); it stops while the
- * tab is hidden. Only the character takes clicks: the layer around him never blocks the page. With "reduce motion" he stands still.
+ * The layer never takes clicks (only he does); he never goes under the hub's top bar or below the screen.
  */
 
-type Piece = { key: string; clip: string; origin: string; back?: boolean };
-type View = { src: string; w: number; h: number; pieces: Piece[] };
-
-// Where each piece is in its picture (percent of the picture), and the joint it turns about. Drawn in this order (later on top).
-const FRONT: View = {
-  src: "/mascot/sourabh-front.png", w: 96, h: 300,
-  pieces: [
-    { key: "legL", clip: "inset(56% 50% 0 0)", origin: "25% 58%" },
-    { key: "legR", clip: "inset(56% 0 0 50%)", origin: "75% 58%" },
-    { key: "body", clip: "inset(21% 0 42% 0)", origin: "50% 58%" },
-    { key: "head", clip: "inset(0 0 73% 0)", origin: "50% 24%" },
-  ],
-};
-// The side view faces right; walking left, the whole figure is mirrored.
-const SIDE: View = {
-  src: "/mascot/sourabh-right.png", w: 65, h: 300,
-  pieces: [
-    { key: "legB", clip: "inset(56% 0 0 0)", origin: "55% 58%", back: true },
-    { key: "legF", clip: "inset(56% 0 0 0)", origin: "55% 58%" },
-    { key: "body", clip: "inset(19% 0 42% 0)", origin: "50% 58%" },
-    { key: "head", clip: "inset(0 0 75% 0)", origin: "45% 22%" },
-  ],
-};
-
-const LINES = ["Design karo! 🎨", "Dekh raha hoon main! 👀", "Achha kaam kar rahe ho! 👍", "Chalo jaldi karo! ⏰", "Mujhe disturb mat karo! 😤"];
+const SRC = "/mascot/sourabh-front.png";
+const RATIO = 96 / 300; // the picture's width / height
+const SIZE = 120;
+const PHONE_SIZE = 80;
+const BIG_SIZE = 180;
 const SIT_MS = 5000;
-const TALK_MS = 2000;
-const SPEED = 60; // px per second
-const DESKTOP_H = 130;
-const PHONE_H = 90;
-const EDGE = 8;
-/** Share of his height above the card's top edge: sitting (the edge through his hips), walking (only his feet cross it). */
-const SIT_LINE = 0.55;
-const WALK_LINE = 0.85;
-/** Never under the hub's top bar. */
-const TOP_MIN = 64;
+const GREET_AT_MS = 2000;
+const GREET_MS = 2500;
+const SAY_MS = 2000;
+const CELEBRATE_MS = 3000;
+const WALK_SPEED = 55;
+const RUN_SPEED = 150;
+const TURN_PAUSE_MS = 300;
+const TOP_MIN = 60;
+/** How far above the card's top edge his top is: sitting (legs cross into the card) and walking (feet on the edge). */
+const SIT_ABOVE = 70;
+const WALK_ABOVE = 110;
 
-/** The first card of the page's content (not the sidebar): what he sits and walks on. Without one, a line 200px down the screen. */
-function cardBox(): { top: number; left: number; right: number } {
-  const slot = document.querySelector(".page-slot") ?? document.body;
-  const h1 = slot.querySelector("h1")?.getBoundingClientRect();
-  for (const el of slot.querySelectorAll<HTMLElement>(".ds-card, section, [class*='card'], [class*='rounded'], [class*='bg-white']")) {
-    const r = el.getBoundingClientRect();
-    if (r.width >= 240 && r.height >= 40 && (!h1 || r.top >= h1.bottom - 1)) return { top: r.top, left: r.left, right: r.right };
-  }
-  const s = slot.getBoundingClientRect();
-  return { top: 200, left: Math.max(EDGE, s.left), right: Math.min(window.innerWidth - EDGE, s.right || window.innerWidth) };
-}
+const WALK_LINES = ["Hii! 👋", "Hey there! 😊", "Design karo! 🎨", "Dekh raha hoon! 👀", "Achha kaam! 👍"];
+const CLICK_LINES = ["Mujhe disturb mat karo! 😤", "Busy hoon main! 💼", "Kya chahiye? 🤔"];
+const pick = (xs: string[]) => xs[Math.floor(Math.random() * xs.length)];
 
-/** Where the page heading's text ends (px from the left), or null without a heading. */
-function headingEnd(): number | null {
-  const h1 = document.querySelector(".page-slot h1") ?? document.querySelector("h1");
-  if (!h1) return null;
-  const range = document.createRange();
-  range.selectNodeContents(h1);
-  const r = range.getBoundingClientRect();
-  return r.width ? r.right : h1.getBoundingClientRect().right;
-}
+/** The event the request form fires once a request has been accepted. */
+export const DESIGN_REQUEST_SENT = "design:request-submitted";
 
-type Phase = "sit" | "walk";
+type Look = "sit" | "walk" | "stand" | "run" | "happy";
+type Bubble = { text: string; big?: boolean };
+type Mode = "sit" | "walk" | "pause" | "say" | "run" | "celebrate" | "return";
 
 /** A media query, followed live (false on the server). */
 function useMedia(query: string): boolean {
@@ -97,165 +61,285 @@ function useMedia(query: string): boolean {
   );
 }
 
+/** The first white card of the page's content (not the sidebar): where he sits and walks. Its top edge, or a line 200px down. */
+function cardTop(): number {
+  const main = document.querySelector("main") ?? document.body;
+  const h1 = main.querySelector("h1")?.getBoundingClientRect();
+  const found = main.querySelectorAll<HTMLElement>("section, .rounded-xl, .rounded-lg, .bg-white, [class*='card']");
+  for (const el of found) {
+    if (el.closest("aside, nav, header")) continue;
+    const r = el.getBoundingClientRect();
+    if (r.width >= 240 && r.height >= 40 && (!h1 || r.top >= h1.bottom - 1)) return r.top;
+  }
+  return 200;
+}
+
+/** The content area (right of the sidebar). */
+function contentBox(): { left: number; width: number } {
+  const slots = document.querySelectorAll<HTMLElement>(".page-slot");
+  const r = (slots[slots.length - 1] ?? document.body).getBoundingClientRect();
+  return { left: r.left, width: r.width || window.innerWidth };
+}
+
 export function Mascot() {
   const layer = useRef<HTMLDivElement>(null);
-  const [phase, setPhase] = useState<Phase>("sit");
-  const [dir, setDir] = useState<1 | -1>(1);
-  const [hover, setHover] = useState(false);
-  const [line, setLine] = useState<string | null>(null);
-  const [bubbleLeft, setBubbleLeft] = useState(false);
   const phone = useMedia("(max-width: 767px)");
   const still = useMedia("(prefers-reduced-motion: reduce)");
 
-  // Live values for the animation loop (read every frame without re-running effects).
-  const x = useRef(EDGE);
-  const dirRef = useRef<1 | -1>(1);
-  const stopped = useRef(false);
-  useEffect(() => {
-    stopped.current = hover || line !== null;
-  }, [hover, line]);
+  const [look, setLook] = useState<Look>("sit");
+  const [dir, setDir] = useState<1 | -1>(1);
+  const [big, setBig] = useState(false);
+  const [bubble, setBubble] = useState<Bubble | null>(null);
+  const [bubbleOn, setBubbleOn] = useState(false);
+  const [paused, setPaused] = useState(false);
+  const [hover, setHover] = useState(false);
 
-  const height = phone ? PHONE_H : DESKTOP_H;
-  const view = phase === "walk" && !phone && !still ? SIDE : FRONT;
-  const width = Math.round((view.w / view.h) * height);
+  // Live state for the loop (changed by events, read every frame).
+  const s = useRef({ mode: "sit" as Mode, x: 0, y: Number.NaN, dir: 1 as 1 | -1, until: 0, nextHi: 0, started: 0, hover: false, size: SIZE });
+  const hideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // After 5 seconds on the heading, off he goes (not on phones, nor with reduced motion).
-  useEffect(() => {
-    if (phone || still) return;
-    const t = setTimeout(() => setPhase("walk"), SIT_MS);
-    return () => clearTimeout(t);
-  }, [phone, still]);
+  /** Shows a bubble for `ms` (0 = until hidden), fading in and out. */
+  const say = useRef((b: Bubble, ms: number) => {
+    if (hideTimer.current) clearTimeout(hideTimer.current);
+    setBubble(b);
+    setBubbleOn(true);
+    if (ms > 0) hideTimer.current = setTimeout(() => setBubbleOn(false), ms);
+  });
+  const hush = useRef(() => {
+    if (hideTimer.current) clearTimeout(hideTimer.current);
+    setBubbleOn(false);
+  });
 
-  // Where he is: sitting on the first card's top edge, walking along it, or in the phone's corner. One requestAnimationFrame loop places
-  // him every frame (so he stays on the card's edge as the page scrolls or resizes); it stops while the tab is hidden.
+  const base = phone ? PHONE_SIZE : SIZE;
+  const size = big ? BIG_SIZE : base;
+
+  // The loop: where he is and what he is doing.
   useEffect(() => {
     const el = layer.current;
     if (!el) return;
+    const st = s.current;
+    st.size = base;
     let raf = 0;
     let last = 0;
-    let y = Number.NaN;
-    const place = (left: number, top: number) => {
-      el.style.transform = `translate3d(${Math.round(left)}px, ${Math.round(top)}px, 0)`;
+    let greeted = false;
+    const place = () => {
+      const h = st.size;
+      const y = Math.max(TOP_MIN, Math.min(window.innerHeight - h, st.y));
+      el.style.transform = `translate3d(${Math.round(st.x)}px, ${Math.round(y)}px, 0)`;
+    };
+    const setMode = (m: Mode, now: number) => {
+      st.mode = m;
+      if (m === "walk") setLook("walk");
+      else if (m === "sit") setLook("sit");
+      else if (m === "run" || m === "return") setLook("run");
+      else if (m === "celebrate") setLook("happy");
+      else setLook("stand");
+      if (m === "walk") st.nextHi = Math.max(st.nextHi, now + 8000 + Math.random() * 4000);
+    };
+    const turn = (d: 1 | -1) => {
+      st.dir = d;
+      setDir(d);
+    };
+    /** Moves toward (tx, ty) at `speed`; true once there. */
+    const toward = (tx: number, ty: number, speed: number, dt: number) => {
+      const dx = tx - st.x;
+      const dy = ty - st.y;
+      const dist = Math.hypot(dx, dy);
+      const stepLen = speed * dt;
+      if (dist <= stepLen || dist < 1) {
+        st.x = tx;
+        st.y = ty;
+        return true;
+      }
+      st.x += (dx / dist) * stepLen;
+      st.y += (dy / dist) * stepLen;
+      if (Math.abs(dx) > 2) turn(dx > 0 ? 1 : -1);
+      return false;
     };
 
-    if (phone) {
-      const corner = () => place(window.innerWidth - (FRONT.w / FRONT.h) * PHONE_H - 16, window.innerHeight - PHONE_H - 16);
-      corner();
-      window.addEventListener("resize", corner);
-      return () => window.removeEventListener("resize", corner);
-    }
-
-    const sitting = phase === "sit" || still;
     const frame = (now: number) => {
+      if (!st.started) st.started = now;
       const dt = last ? Math.min(0.1, (now - last) / 1000) : 0;
       last = now;
-      const card = cardBox();
-      if (sitting) {
-        // Sitting on the card's top edge like on a wall: the edge goes through his hips, his legs hang inside the card. Across: just after
-        // the heading's text, kept over the card.
-        const w = (FRONT.w / FRONT.h) * DESKTOP_H;
-        const textEnd = headingEnd();
-        const lo = card.left + 16;
-        const hi = card.right - w - 16;
-        x.current = Math.max(lo, Math.min(hi, textEnd != null ? textEnd + 12 : (card.left + card.right) / 2 - w / 2));
-        y = card.top - DESKTOP_H * SIT_LINE;
-        place(x.current, Math.max(TOP_MIN, y));
-      } else {
-        // Walking on the card's top edge: only his feet cross the line. From one side of the card to the other, turning at each end.
-        const w = (SIDE.w / SIDE.h) * DESKTOP_H;
-        const lo = card.left + 8;
-        const hi = Math.min(window.innerWidth - 120, card.right - w - 8);
-        if (!stopped.current) {
-          x.current += dirRef.current * SPEED * dt;
-          if (x.current >= hi) {
-            x.current = hi;
-            dirRef.current = -1;
-            setDir(-1);
-          } else if (x.current <= lo) {
-            x.current = lo;
-            dirRef.current = 1;
-            setDir(1);
-          }
+      const w = st.size * RATIO;
+      const edge = cardTop();
+      const walkY = edge - WALK_ABOVE * (base / SIZE);
+
+      if (phone) {
+        // Phones: in the corner, standing.
+        if (st.mode !== "run" && st.mode !== "celebrate" && st.mode !== "return") {
+          st.x = window.innerWidth - w - 16;
+          st.y = window.innerHeight - st.size - 16;
         }
-        const target = card.top - DESKTOP_H * WALK_LINE;
-        // He steps up from sitting to the walking line over a moment, then follows the edge as the page scrolls.
-        y = Number.isNaN(y) ? target : y + (target - y) * Math.min(1, dt * 10);
-        place(x.current, Math.max(TOP_MIN, y));
       }
-      if (!still) raf = requestAnimationFrame(frame);
+
+      // Hello, 2 s in.
+      if (!greeted && now - st.started >= GREET_AT_MS) {
+        greeted = true;
+        if (st.mode === "sit" || phone) say.current({ text: "Hii! 👋" }, GREET_MS);
+      }
+
+      switch (st.mode) {
+        case "sit": {
+          if (!phone) {
+            const c = contentBox();
+            st.x = c.left + c.width * 0.6;
+            st.y = edge - SIT_ABOVE;
+          }
+          if (!phone && !still && now - st.started >= SIT_MS) setMode("walk", now);
+          break;
+        }
+        case "walk": {
+          st.y = walkY;
+          if (st.hover) break;
+          if (now >= st.nextHi) {
+            // Stops, faces you, says hello.
+            setMode("say", now);
+            st.until = now + SAY_MS;
+            turn(1);
+            say.current({ text: pick(WALK_LINES) }, SAY_MS);
+            break;
+          }
+          const lo = 220;
+          const hi = window.innerWidth - 140 - w;
+          st.x += st.dir * WALK_SPEED * dt;
+          if (st.x >= hi || st.x <= lo) {
+            st.x = Math.max(lo, Math.min(hi, st.x));
+            setMode("pause", now);
+            st.until = now + TURN_PAUSE_MS;
+          }
+          break;
+        }
+        case "pause": {
+          st.y = walkY;
+          if (now >= st.until) {
+            const lo = 220;
+            turn(st.x <= lo + 1 ? 1 : -1);
+            setMode("walk", now);
+          }
+          break;
+        }
+        case "say": {
+          st.y = phone ? st.y : walkY;
+          if (now >= st.until && !st.hover) setMode(phone ? "sit" : "walk", now);
+          break;
+        }
+        case "run": {
+          const tx = window.innerWidth / 2 - (BIG_SIZE * RATIO) / 2;
+          const ty = window.innerHeight / 2 - BIG_SIZE / 2;
+          if (toward(tx, ty, RUN_SPEED, dt)) {
+            setMode("celebrate", now);
+            st.until = now + CELEBRATE_MS;
+            st.size = BIG_SIZE;
+            setBig(true);
+            say.current({ text: "We'll get right back! 🎨\nYour request is noted!", big: true }, CELEBRATE_MS);
+          }
+          break;
+        }
+        case "celebrate": {
+          if (now >= st.until) {
+            st.size = base;
+            setBig(false);
+            setMode("return", now);
+          }
+          break;
+        }
+        case "return": {
+          const tx = phone ? window.innerWidth - base * RATIO - 16 : Math.max(220, Math.min(window.innerWidth - 140 - base * RATIO, st.x));
+          const ty = phone ? window.innerHeight - base - 16 : walkY;
+          if (toward(tx, ty, RUN_SPEED, dt)) setMode(phone ? "sit" : "walk", now);
+          break;
+        }
+      }
+      if (Number.isNaN(st.y)) st.y = walkY;
+      place();
+      if (!still || st.mode === "run" || st.mode === "return") raf = requestAnimationFrame(frame);
     };
+
     const start = () => {
       cancelAnimationFrame(raf);
       last = 0;
       raf = requestAnimationFrame(frame);
     };
-    if (still) {
-      // Reduced motion: placed once, and again when the page scrolls or resizes.
-      const once = () => {
-        last = 0;
-        frame(performance.now());
-      };
-      once();
-      window.addEventListener("scroll", once, { passive: true });
-      window.addEventListener("resize", once);
-      return () => {
-        window.removeEventListener("scroll", once);
-        window.removeEventListener("resize", once);
-      };
-    }
-    if (!sitting) y = cardBox().top - DESKTOP_H * SIT_LINE;
-    const onVisibility = () => (document.hidden ? cancelAnimationFrame(raf) : start());
+    const onVisibility = () => {
+      setPaused(document.hidden);
+      if (document.hidden) cancelAnimationFrame(raf);
+      else start();
+    };
+    // A request was sent: run to the middle and celebrate.
+    const onSent = () => {
+      if (st.mode === "run" || st.mode === "celebrate") return;
+      hush.current();
+      st.mode = "run";
+      setLook("run");
+      start();
+    };
+    // Reduced motion: no walking loop; placed again on scroll and resize.
+    const onScroll = () => {
+      if (still) start();
+    };
     document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener(DESIGN_REQUEST_SENT, onSent);
+    window.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("resize", onScroll);
     if (!document.hidden) start();
     return () => {
       cancelAnimationFrame(raf);
       document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener(DESIGN_REQUEST_SENT, onSent);
+      window.removeEventListener("scroll", onScroll);
+      window.removeEventListener("resize", onScroll);
     };
-  }, [phase, phone, still]);
+  }, [base, phone, still]);
 
-  // The speech bubble goes after 2 seconds.
+  // Hover: he stops and winks until the pointer leaves.
   useEffect(() => {
-    if (!line) return;
-    const t = setTimeout(() => setLine(null), TALK_MS);
-    return () => clearTimeout(t);
-  }, [line]);
+    const st = s.current;
+    st.hover = hover;
+    if (hover) {
+      if (st.mode === "walk" || st.mode === "sit" || st.mode === "pause" || st.mode === "say") say.current({ text: "😉" }, 0);
+    } else if (st.mode !== "celebrate") {
+      hush.current();
+    }
+  }, [hover]);
 
-  const talk = () => {
-    // Near the right edge the bubble opens to the left, so it is never cut off.
-    setBubbleLeft(phone || x.current > window.innerWidth - 220);
-    setLine((prev) => {
-      const others = LINES.filter((l) => l !== prev);
-      return others[Math.floor(Math.random() * others.length)];
-    });
-  };
-
-  const moving = phase === "walk" && !phone && !still && !hover && line === null;
-  // What his body is doing: sitting on the heading, walking, or standing (stopped, or on a phone). Reduced motion: none of it.
-  const mode = still ? "" : phone ? styles.idle : phase === "sit" ? styles.sitting : moving ? styles.walking : styles.idle;
+  // Hover shows him standing; otherwise the loop's look.
+  const shown: Look = hover && (look === "walk" || look === "sit") ? "stand" : look;
 
   return (
-    <div ref={layer} className={styles.layer}>
+    <div ref={layer} className={styles.layer} style={{ transform: "translate3d(-500px, -500px, 0)" }}>
       <button
         type="button"
-        className={`${styles.character} ${mode} ${view === SIDE && dir === -1 ? styles.mirror : ""}`}
-        style={{ width, height }}
-        onClick={talk}
+        className={`${styles.character} ${styles[shown]} ${paused ? styles.paused : ""}`}
+        onClick={() => {
+          const st = s.current;
+          if (st.mode === "run" || st.mode === "celebrate" || st.mode === "return") return;
+          say.current({ text: pick(CLICK_LINES) }, SAY_MS);
+          if (st.mode === "walk" || st.mode === "pause") {
+            st.mode = "say";
+            st.until = performance.now() + SAY_MS;
+            setLook("stand");
+          }
+        }}
         onMouseEnter={() => setHover(true)}
         onMouseLeave={() => setHover(false)}
-        aria-label="Sourabh Sir says something"
+        aria-label="Sourabh Sir"
         title="Sourabh Sir"
       >
-        <span className={styles.figure}>
-          <span className={styles.bobber}>
-            {view.pieces.map((p) => (
-              <span key={`${view.src}-${p.key}`} className={`${styles.part} ${styles[p.key]} ${p.back ? styles.back : ""}`} style={{ clipPath: p.clip, transformOrigin: p.origin }}>
-                <Image src={view.src} alt="" width={width} height={height} draggable={false} />
-              </span>
-            ))}
+        <Image
+          src={SRC}
+          alt=""
+          width={Math.round(size * RATIO)}
+          height={size}
+          draggable={false}
+          className={styles.img}
+          style={{ height: size, width: "auto", ["--dir" as string]: dir }}
+          priority
+        />
+        {bubble && (
+          <span role="status" className={`${styles.bubble} ${bubble.big ? styles.big : ""} ${bubbleOn ? styles.bubbleOn : ""}`}>
+            {bubble.text.split("\n").map((l, i) => <span key={i} className="block">{l}</span>)}
           </span>
-        </span>
-        {line && (
-          <span role="status" className={`${styles.bubble} ${bubbleLeft ? styles.bubbleLeft : ""}`}>{line}</span>
         )}
       </button>
     </div>
