@@ -10,7 +10,7 @@ import styles from "./mascot.module.css";
  *
  *   0–5 s    sits on the top edge of the page's first card, 60% across the content; says "Hii! 👋" after 2 s.
  *   then     walks along that edge (55px a second) between the sidebar and the cards' right edge, mirrored when going left; at each
- *            end he waits a moment and turns. Every 8–12 s he stops, faces you and says hello for 2 s.
+ *            end he waits a moment and turns. Every 8–12 s he says hello (2 s) without stopping.
  *   click    a grumble for 2 s.   hover   stops and winks until the pointer leaves.
  *   request  when a design request is sent (the request form fires "design:request-submitted"), he runs to the middle of the screen,
  *            grows to 180px, jumps for joy and says "We'll get right back!" for 3 s, then shrinks and goes back to walking.
@@ -79,12 +79,10 @@ function cardBox(): { top: number; right: number } {
   return { top: 200, right: box && box.width >= 240 ? box.right : window.innerWidth - 300 };
 }
 
-/** Where he may walk: from just past the sidebar to the right edge of the cards (his whole body stays inside). */
-const LEFT_BOUND = 220;
-const walkBounds = (right: number, w: number) => {
-  const hi = right - w - 8;
-  return { lo: LEFT_BOUND, hi: Math.max(LEFT_BOUND, hi) };
-};
+/** Where he may walk (his left side): from just past the sidebar (230px) to 140px before the cards' right edge. */
+const LEFT_BOUND = 230;
+const RIGHT_GAP = 140;
+const walkBounds = (right: number) => ({ lo: LEFT_BOUND, hi: Math.max(LEFT_BOUND, right - RIGHT_GAP) });
 
 /** The content area (right of the sidebar). */
 function contentBox(): { left: number; width: number } {
@@ -109,16 +107,23 @@ export function Mascot() {
   // Live state for the loop (changed by events, read every frame).
   const s = useRef({ mode: "sit" as Mode, x: 0, y: Number.NaN, dir: 1 as 1 | -1, until: 0, nextHi: 0, started: 0, hover: false, size: SIZE });
   const hideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** What the bubble is saying now (null when it is hidden), so the hover wink never covers or cuts short another line. */
+  const saying = useRef<string | null>(null);
 
   /** Shows a bubble for `ms` (0 = until hidden), fading in and out. */
   const say = useRef((b: Bubble, ms: number) => {
     if (hideTimer.current) clearTimeout(hideTimer.current);
+    saying.current = b.text;
     setBubble(b);
     setBubbleOn(true);
-    if (ms > 0) hideTimer.current = setTimeout(() => setBubbleOn(false), ms);
+    if (ms > 0) hideTimer.current = setTimeout(() => {
+      saying.current = null;
+      setBubbleOn(false);
+    }, ms);
   });
   const hush = useRef(() => {
     if (hideTimer.current) clearTimeout(hideTimer.current);
+    saying.current = null;
     setBubbleOn(false);
   });
 
@@ -176,7 +181,7 @@ export function Mascot() {
       const w = st.size * RATIO;
       const card = cardBox();
       const edge = card.top;
-      const bounds = walkBounds(card.right, w);
+      const bounds = walkBounds(card.right);
       const walkY = edge - WALK_ABOVE * (base / SIZE);
 
       if (phone) {
@@ -205,15 +210,13 @@ export function Mascot() {
           break;
         }
         case "walk": {
-          st.y = walkY;
+          // Up from sitting to the walking line over a moment (no jump), then on it.
+          st.y = Math.abs(st.y - walkY) < 1 ? walkY : st.y + (walkY - st.y) * Math.min(1, dt * 8);
           if (st.hover) break;
           if (now >= st.nextHi) {
-            // Stops, faces you, says hello.
-            setMode("say", now);
-            st.until = now + SAY_MS;
-            turn(1);
+            // Says hello as he walks on (every 8–12 s).
             say.current({ text: pick(WALK_LINES) }, SAY_MS);
-            break;
+            st.nextHi = now + 8000 + Math.random() * 4000;
           }
           const { lo, hi } = bounds;
           st.x += st.dir * WALK_SPEED * dt;
@@ -258,7 +261,7 @@ export function Mascot() {
           break;
         }
         case "return": {
-          const tx = phone ? window.innerWidth - base * RATIO - 16 : Math.max(LEFT_BOUND, Math.min(walkBounds(card.right, base * RATIO).hi, st.x));
+          const tx = phone ? window.innerWidth - base * RATIO - 16 : Math.max(LEFT_BOUND, Math.min(walkBounds(card.right).hi, st.x));
           const ty = phone ? window.innerHeight - base - 16 : walkY;
           if (toward(tx, ty, RUN_SPEED, dt)) setMode(phone ? "sit" : "walk", now);
           break;
@@ -266,7 +269,8 @@ export function Mascot() {
       }
       if (Number.isNaN(st.y)) st.y = walkY;
       place();
-      if (!still || st.mode === "run" || st.mode === "return") raf = requestAnimationFrame(frame);
+      // Reduced motion: no loop while he sits; it runs only to carry out a request's celebration and his way back.
+      if (!still || st.mode === "run" || st.mode === "celebrate" || st.mode === "return") raf = requestAnimationFrame(frame);
     };
 
     const start = () => {
@@ -310,8 +314,9 @@ export function Mascot() {
     const st = s.current;
     st.hover = hover;
     if (hover) {
-      if (st.mode === "walk" || st.mode === "sit" || st.mode === "pause" || st.mode === "say") say.current({ text: "😉" }, 0);
-    } else if (st.mode !== "celebrate") {
+      // A wink, unless he is already saying something (a greeting, a click line).
+      if ((st.mode === "walk" || st.mode === "sit" || st.mode === "pause" || st.mode === "say") && saying.current === null) say.current({ text: "😉" }, 0);
+    } else if (saying.current === "😉") {
       hush.current();
     }
   }, [hover]);
