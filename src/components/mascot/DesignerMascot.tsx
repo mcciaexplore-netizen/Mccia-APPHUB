@@ -82,7 +82,7 @@ const WAVE_FORE_START = 0.425;
  * His face, a little larger than the photo's (the frame is small): the head (hair to chin, above the collar) is drawn again over itself,
  * scaled from the neck. Where the neck is, per frame (x%), and how much larger.
  */
-const HEAD_SCALE = 1.3; // the frames are sharp (800px), so the face reads well without stretching it further
+const HEAD_SCALE = 1.5; // his face, half as large again as the photo (the frames are 800px, so it stays sharp)
 const HEAD_CUT_Y = 0.2;
 /** How long one photo takes to give way to the next in a turn (ms). */
 const FADE_MS = 150;
