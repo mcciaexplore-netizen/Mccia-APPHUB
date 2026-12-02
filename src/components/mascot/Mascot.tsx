@@ -39,7 +39,8 @@ const ARMS: { key: "armL" | "armR"; img: Img }[] = [
   { key: "armR", img: { src: PART("arm-right"), x: 78, y: 104, w: 24, h: 84 } },
 ];
 const TORSO: Img = { src: PART("torso"), x: 9, y: 80, w: 94, h: 96 };
-const HEAD: Img = { src: PART("head"), x: 20, y: 0, w: 72, h: 91 };
+// His own face (from the proper character picture; the sheet's head is a different face), hair to beard, over the shirt's neckline.
+const HEAD: Img = { src: PART("head"), x: 14, y: 0, w: 84, h: 94 };
 const SIZE = 120;
 const PHONE_SIZE = 80;
 const BIG_SIZE = 180;
