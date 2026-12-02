@@ -22,7 +22,7 @@ import styles from "./designer-mascot.module.css";
  */
 
 export const MASCOT_CONFIG = {
-  heightPx: 110, // standing height on desktop (100–120)
+  heightPx: 130, // standing height on desktop: big enough for his face to read at a natural head size
   minWalkPx: 180, // less room than this between the heading and the card's right edge: he stays put
   sitMs: 3000,
   standUpMs: 1000,
@@ -82,11 +82,14 @@ const WAVE_FORE_START = 0.425;
  * His face, a little larger than the photo's (the frame is small): the head (hair to chin, above the collar) is drawn again over itself,
  * scaled from the neck. Where the neck is, per frame (x%), and how much larger.
  */
-const HEAD_SCALE = 1.5; // his face, half as large again as the photo (the frames are 800px, so it stays sharp)
-const HEAD_CUT_Y = 0.2;
+const HEAD_SCALE = 1.2; // a little larger than life, still a natural head on a natural neck
+const HEAD_CUT_Y = 0.195;
+/** The enlarged head fades out over its last stretch, into his own neck below it: no hard edge, no block on his shoulders. */
+const HEAD_FADE_FROM = 0.15;
 /** How long one photo takes to give way to the next in a turn (ms). */
 const FADE_MS = 150;
-const NECK_X: Record<string, number> = { [F.front]: 50, [F.q45]: 54, [F.right]: 47, [F.backR]: 50, [F.back]: 50, [F.backL]: 50, [F.left]: 53 };
+// Measured on the frames (the middle of the neck, 19% down, just above where the shoulders widen).
+const NECK_X: Record<string, number> = { [F.front]: 48.5, [F.q45]: 47, [F.right]: 44.5, [F.backR]: 44.5, [F.back]: 50, [F.backL]: 53.5, [F.left]: 52.5 };
 
 export const MISSING = [
   "sitting cross-legged, facing front (2–4 frames with breathing)",
@@ -470,6 +473,8 @@ export function DesignerMascot({ enabled = true }: { enabled?: boolean }) {
       className={styles.piece}
       style={{
         clipPath: `inset(0 0 ${(1 - HEAD_CUT_Y) * 100}% 0)`,
+        maskImage: `linear-gradient(to bottom, #000 ${HEAD_FADE_FROM * 100}%, transparent ${HEAD_CUT_Y * 100}%)`,
+        WebkitMaskImage: `linear-gradient(to bottom, #000 ${HEAD_FADE_FROM * 100}%, transparent ${HEAD_CUT_Y * 100}%)`,
         transformOrigin: `${mirror ? 100 - NECK_X[frame] : NECK_X[frame]}% ${HEAD_CUT_Y * 100}%`,
         transform: `scale(${HEAD_SCALE})`,
       }}
