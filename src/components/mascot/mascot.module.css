@@ -1,4 +1,8 @@
-/* Sourabh Sir, the Design pages' mascot (Mascot.tsx). The layer never takes clicks; only the character does. */
+/*
+ * Sourabh Sir, the Design pages' mascot (Mascot.tsx). He is built from pieces of one picture: each piece is the whole picture clipped to a
+ * region (head, body, a leg) and turned about its own joint (neck, hip), so the joints stay put while the limbs move. The layer never takes
+ * clicks; only the character does. Every movement here is CSS; the script only moves him across the screen.
+ */
 
 .layer {
   position: fixed;
@@ -21,32 +25,113 @@
   filter: drop-shadow(0 4px 6px rgba(15, 23, 42, 0.25));
 }
 
-.character img {
+/* The figure: the pieces stacked on one another. Mirrored when walking left. */
+.figure {
+  position: absolute;
+  inset: 0;
+  will-change: transform;
+}
+.mirror .figure {
+  transform: scaleX(-1);
+}
+
+.part {
+  position: absolute;
+  inset: 0;
+  will-change: transform;
+}
+.part img {
   display: block;
-  width: auto;
+  width: 100%;
+  height: 100%;
   user-select: none;
   -webkit-user-drag: none;
 }
-
-.bob img {
-  animation: bob 1.6s ease-in-out infinite;
+.back {
+  filter: brightness(0.72);
 }
 
-.walk img {
-  animation: step 0.5s ease-in-out infinite;
+/* ── Standing / stopped: the whole body bobs a little ─────────────────────────── */
+.idle .bobber {
+  animation: bob 2s ease-in-out infinite;
+}
+.bobber {
+  position: absolute;
+  inset: 0;
+}
+
+/* ── Sitting on the heading: body bobs 2px, head tilts 3°, legs dangle and swing in turn ─ */
+.sitting .bobber {
+  animation: bob 2s ease-in-out infinite;
+}
+.sitting .head {
+  animation: headTilt 3s ease-in-out infinite alternate;
+}
+.sitting .legL {
+  animation: legSwing 1.5s ease-in-out infinite alternate;
+}
+/* Both feet swing to one side, then the other; the right one a moment behind, as dangling legs do. */
+.sitting .legR {
+  animation: legSwing 1.5s ease-in-out 0.25s infinite alternate;
+}
+
+/* ── Walking: legs scissor (0.4s a step), the body rises with each step, the head nods ── */
+.walking .bobber {
+  animation: stepBob 0.4s ease-in-out infinite;
+}
+.walking .legF {
+  animation: frontLegWalk 0.8s ease-in-out infinite;
+}
+.walking .legB {
+  animation: backLegWalk 0.8s ease-in-out infinite;
+}
+.walking .body {
+  animation: shoulders 0.8s ease-in-out infinite;
+}
+.walking .head {
+  animation: headWalk 0.8s ease-in-out infinite;
 }
 
 @keyframes bob {
   0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-2px); }
+}
+@keyframes stepBob {
+  0%, 100% { transform: translateY(0); }
   50% { transform: translateY(-3px); }
 }
-
-@keyframes step {
-  0%, 100% { transform: translateY(0) rotate(0deg); }
-  25% { transform: translateY(-3px) rotate(-1.5deg); }
-  75% { transform: translateY(-3px) rotate(1.5deg); }
+@keyframes headTilt {
+  from { transform: rotate(-3deg); }
+  to { transform: rotate(3deg); }
+}
+@keyframes legSwing {
+  from { transform: rotate(-15deg); }
+  to { transform: rotate(15deg); }
+}
+@keyframes frontLegWalk {
+  0% { transform: rotate(-25deg); }
+  50% { transform: rotate(25deg); }
+  100% { transform: rotate(-25deg); }
+}
+@keyframes backLegWalk {
+  0% { transform: rotate(25deg); }
+  50% { transform: rotate(-25deg); }
+  100% { transform: rotate(25deg); }
+}
+/* Hands are in his pockets in every drawing, so the arms go with the shoulders: a small sway against the legs. */
+@keyframes shoulders {
+  0% { transform: rotate(1.5deg); }
+  50% { transform: rotate(-1.5deg); }
+  100% { transform: rotate(1.5deg); }
+}
+/* Leaning a little forward (he faces right in the drawing; mirrored when walking left), nodding 2° with the steps. */
+@keyframes headWalk {
+  0% { transform: rotate(4deg); }
+  50% { transform: rotate(2deg); }
+  100% { transform: rotate(4deg); }
 }
 
+/* ── The speech bubble ─────────────────────────────────────────────────────── */
 .bubble {
   position: absolute;
   bottom: calc(100% + 8px);
@@ -64,7 +149,6 @@
   animation: pop 0.18s ease-out;
   pointer-events: none;
 }
-
 .bubble::after {
   content: "";
   position: absolute;
@@ -74,30 +158,27 @@
   border: 6px solid transparent;
   border-top-color: var(--c-white, #fff);
 }
-
 /* Near the right edge of the screen the bubble opens to the left, so it is never cut off. */
 .bubbleLeft {
   left: auto;
   right: 0;
   transform: none;
+  animation-name: popLeft;
 }
 .bubbleLeft::after {
   left: auto;
   right: 18px;
 }
-
 @keyframes pop {
   from { opacity: 0; transform: translateX(-50%) scale(0.9); }
   to { opacity: 1; transform: translateX(-50%) scale(1); }
 }
-
-@media (prefers-reduced-motion: reduce) {
-  .layer { transition: none; }
-  .bob img, .walk img, .bubble { animation: none; }
-}
-
-.bubbleLeft { animation-name: popLeft; }
 @keyframes popLeft {
   from { opacity: 0; transform: scale(0.9); }
   to { opacity: 1; transform: scale(1); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .layer { transition: none; }
+  .bobber, .part, .bubble { animation: none !important; }
 }

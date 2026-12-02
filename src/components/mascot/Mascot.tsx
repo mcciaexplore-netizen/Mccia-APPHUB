@@ -7,8 +7,14 @@ import styles from "./mascot.module.css";
 /**
  * Sourabh Sir, the Design pages' mascot (public/mascot/, cut out of the character sheet).
  *
- *   First 5 seconds: he stands on the page's main heading (the first h1), bobbing a little.
- *   Then he walks across the screen 120px from the top at 60px a second, turning at each edge (the side view that faces his way).
+ * He is put together from pieces of one picture: head, body and legs are each the whole picture clipped to that region, turned about its
+ * joint (neck, hip) by CSS animations (mascot.module.css). His hands are in his pockets in every drawing, so his arms move with his
+ * shoulders rather than swinging on their own.
+ *
+ *   First 5 seconds: he sits on the page's main heading (the first h1), just after its text: body bobbing 2px, head tilting 3°, legs
+ *   dangling and swinging one after the other.
+ *   Then he walks across the screen 120px from the top at 60px a second, in side view (mirrored when going left): legs scissoring a step
+ *   every 0.4s, body rising with each step, shoulders swaying, head leaning forward and nodding. He turns at each edge.
  *   Click: he stops and says something for 2 seconds, then walks on. Hover: he stops and bobs until the pointer leaves.
  *   Phones (under 768px): smaller, he stays in the bottom-right corner (click still talks).
  *
@@ -16,9 +22,31 @@ import styles from "./mascot.module.css";
  * tab is hidden. Only the character takes clicks: the layer around him never blocks the page. With "reduce motion" he stands still.
  */
 
-const FRONT = { src: "/mascot/sourabh-front.png", w: 96, h: 300 };
-const LEFT = { src: "/mascot/sourabh-left.png", w: 64, h: 300 };
-const RIGHT = { src: "/mascot/sourabh-right.png", w: 65, h: 300 };
+type Piece = { key: string; clip: string; origin: string; back?: boolean };
+type View = { src: string; w: number; h: number; pieces: Piece[] };
+
+// Where each piece is in its picture (percent of the picture), and the joint it turns about. Drawn in this order (later on top).
+const FRONT: View = {
+  src: "/mascot/sourabh-front.png", w: 96, h: 300,
+  pieces: [
+    { key: "legL", clip: "inset(56% 50% 0 0)", origin: "25% 58%" },
+    { key: "legR", clip: "inset(56% 0 0 50%)", origin: "75% 58%" },
+    { key: "body", clip: "inset(21% 0 42% 0)", origin: "50% 58%" },
+    { key: "head", clip: "inset(0 0 73% 0)", origin: "50% 24%" },
+  ],
+};
+// The side view faces right; walking left, the whole figure is mirrored.
+const SIDE: View = {
+  src: "/mascot/sourabh-right.png", w: 65, h: 300,
+  pieces: [
+    { key: "legB", clip: "inset(56% 0 0 0)", origin: "55% 58%", back: true },
+    { key: "legF", clip: "inset(56% 0 0 0)", origin: "55% 58%" },
+    { key: "body", clip: "inset(19% 0 42% 0)", origin: "50% 58%" },
+    { key: "head", clip: "inset(0 0 75% 0)", origin: "45% 22%" },
+  ],
+};
+/** The hip line (where he sits), as a share of his height. */
+const HIP = 0.58;
 
 const LINES = ["Design karo! 🎨", "Dekh raha hoon main! 👀", "Achha kaam kar rahe ho! 👍", "Chalo jaldi karo! ⏰", "Mujhe disturb mat karo! 😤"];
 const SIT_MS = 5000;
@@ -63,8 +91,8 @@ export function Mascot() {
   }, [hover, line]);
 
   const height = phone ? PHONE_H : DESKTOP_H;
-  const img = phase === "walk" && !phone && !still ? (dir === 1 ? RIGHT : LEFT) : FRONT;
-  const width = Math.round((img.w / img.h) * height);
+  const view = phase === "walk" && !phone && !still ? SIDE : FRONT;
+  const width = Math.round((view.w / view.h) * height);
 
   // After 5 seconds on the heading, off he goes (not on phones, nor with reduced motion).
   useEffect(() => {
@@ -94,11 +122,21 @@ export function Mascot() {
 
     if (phase === "sit" || still) {
       el.style.transition = "none";
+      const w = (FRONT.w / FRONT.h) * DESKTOP_H;
       const sit = () => {
         const h1 = document.querySelector<HTMLElement>(".page-slot h1") ?? document.querySelector<HTMLElement>("main h1, h1");
-        const r = h1?.getBoundingClientRect();
-        const left = r ? r.left + 4 : window.innerWidth - (FRONT.w / FRONT.h) * DESKTOP_H - 24;
-        const top = r ? r.top - DESKTOP_H + 6 : WALK_TOP;
+        let left = window.innerWidth - w - 24;
+        let top = WALK_TOP;
+        if (h1) {
+          // Seated just after the heading's text, hips level with the top of the letters, legs hanging down beside them. With no room
+          // after the text, on its first letters instead.
+          const range = document.createRange();
+          range.selectNodeContents(h1);
+          const t = range.getBoundingClientRect();
+          const text = t.width ? t : h1.getBoundingClientRect();
+          left = text.right + 6 + w < window.innerWidth - EDGE ? text.right + 6 : text.left + 4;
+          top = text.top + 4 - DESKTOP_H * HIP;
+        }
         x.current = Math.max(EDGE, left);
         place(x.current, top);
         if (!still) raf = requestAnimationFrame(sit);
@@ -123,7 +161,7 @@ export function Mascot() {
       const dt = last ? Math.min(0.1, (now - last) / 1000) : 0;
       last = now;
       if (!stopped.current) {
-        const w = (RIGHT.w / RIGHT.h) * DESKTOP_H;
+        const w = (SIDE.w / SIDE.h) * DESKTOP_H;
         const max = window.innerWidth - w - EDGE;
         x.current += dirRef.current * SPEED * dt;
         if (x.current >= max) {
@@ -171,12 +209,14 @@ export function Mascot() {
   };
 
   const moving = phase === "walk" && !phone && !still && !hover && line === null;
+  // What his body is doing: sitting on the heading, walking, or standing (stopped, or on a phone). Reduced motion: none of it.
+  const mode = still ? "" : phone ? styles.idle : phase === "sit" ? styles.sitting : moving ? styles.walking : styles.idle;
 
   return (
     <div ref={layer} className={styles.layer} style={{ top: WALK_TOP }}>
       <button
         type="button"
-        className={`${styles.character} ${moving ? styles.walk : still ? "" : styles.bob}`}
+        className={`${styles.character} ${mode} ${view === SIDE && dir === -1 ? styles.mirror : ""}`}
         style={{ width, height }}
         onClick={talk}
         onMouseEnter={() => setHover(true)}
@@ -184,7 +224,15 @@ export function Mascot() {
         aria-label="Sourabh Sir says something"
         title="Sourabh Sir"
       >
-        <Image src={img.src} alt="" width={width} height={height} priority={false} draggable={false} style={{ height, width }} />
+        <span className={styles.figure}>
+          <span className={styles.bobber}>
+            {view.pieces.map((p) => (
+              <span key={`${view.src}-${p.key}`} className={`${styles.part} ${styles[p.key]} ${p.back ? styles.back : ""}`} style={{ clipPath: p.clip, transformOrigin: p.origin }}>
+                <Image src={view.src} alt="" width={width} height={height} draggable={false} />
+              </span>
+            ))}
+          </span>
+        </span>
         {line && (
           <span role="status" className={`${styles.bubble} ${bubbleLeft ? styles.bubbleLeft : ""}`}>{line}</span>
         )}
