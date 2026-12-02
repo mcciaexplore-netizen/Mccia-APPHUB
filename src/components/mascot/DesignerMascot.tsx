@@ -69,13 +69,20 @@ const SHIN_CUT_Y = 0.71;
 const ARM_JOINTS = { right: { shoulder: "40% 28%", elbow: "42% 44%" }, left: { shoulder: "60% 28%", elbow: "58% 44%" } };
 const UPPER_ARM_END = 0.465;
 const FOREARM_START = 0.42;
-/** The waving arm on the front photo (his right, on the viewer's left): it turns at the sleeve's end. */
+/**
+ * The waving arm on the front photo (his right, on the viewer's left), as a real wave: the upper arm lifts out to the side from the
+ * shoulder (the sleeve's end), the forearm stands up from the elbow, and the hand waves to and fro there (mascot.module.css). Measured on
+ * the arm picture: the elbow is at 10.5% across, 44% down; the upper arm is cut just below it, the forearm just above.
+ */
 const WAVE_SHOULDER = "19% 35.5%";
+const WAVE_ELBOW = "10.5% 44%";
+const WAVE_UPPER_END = 0.455;
+const WAVE_FORE_START = 0.425;
 /**
  * His face, a little larger than the photo's (the frame is small): the head (hair to chin, above the collar) is drawn again over itself,
  * scaled from the neck. Where the neck is, per frame (x%), and how much larger.
  */
-const HEAD_SCALE = 1.35;
+const HEAD_SCALE = 1.5;
 const HEAD_CUT_Y = 0.2;
 const NECK_X: Record<string, number> = { [F.front]: 50, [F.q45]: 54, [F.right]: 47, [F.backR]: 50, [F.back]: 50, [F.backL]: 50, [F.left]: 53 };
 
@@ -478,7 +485,10 @@ export function DesignerMascot({ enabled = true }: { enabled?: boolean }) {
               {/* the body without its right arm, the arm raised from the shoulder, the head */}
               {img(`${RIG}front-body.png`)}
               <div className={`${styles.piece} ${view.wave === "up" ? styles.waving : styles.lowering}`} style={{ transformOrigin: WAVE_SHOULDER }}>
-                {img(`${RIG}front-arm.png`)}
+                <div className={styles.piece} style={{ clipPath: `inset(0 0 ${(1 - WAVE_UPPER_END) * 100}% 0)` }}>{img(`${RIG}front-arm.png`)}</div>
+                <div className={`${styles.piece} ${styles.waveFore}`} style={{ clipPath: `inset(${WAVE_FORE_START * 100}% 0 0 0)`, transformOrigin: WAVE_ELBOW }}>
+                  {img(`${RIG}front-arm.png`)}
+                </div>
               </div>
               {head(DIR + F.front, F.front)}
             </>
