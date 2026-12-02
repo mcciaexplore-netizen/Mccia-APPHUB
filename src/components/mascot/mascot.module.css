@@ -20,45 +20,122 @@
   background: none;
   border: 0;
   padding: 0;
+  transition: width 0.4s ease, height 0.4s ease;
 }
 
-.img {
-  display: block;
-  width: auto;
+/*
+ * The puppet: the one picture shown four times, each in a box that shows one part (head, body, left leg, right leg), so each part can turn
+ * about its own joint: the head about the neck, each leg about the hip. Grows with a scale (top-left fixed, as the script expects).
+ */
+.puppet {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform-origin: 0 0;
+  transition: transform 0.4s ease;
+  filter: drop-shadow(0 4px 6px rgba(15, 23, 42, 0.25));
+}
+/* Mirrored as a whole when he walks left. */
+.flip {
+  position: absolute;
+  inset: 0;
+}
+.bobber {
+  position: absolute;
+  inset: 0;
+  transform-origin: 50% 100%;
+}
+.part {
+  position: absolute;
+  overflow: hidden;
+  will-change: transform;
+}
+.part img {
+  position: absolute;
+  max-width: none;
   user-select: none;
   -webkit-user-drag: none;
-  filter: drop-shadow(0 4px 6px rgba(15, 23, 42, 0.25));
-  transform-origin: 50% 100%;
-  transition: height 0.4s ease;
+}
+.head {
+  transform-origin: 50% 92%; /* the neck */
+}
+.legL,
+.legR {
+  transform-origin: 50% 4%; /* the hip */
 }
 
-/* Sitting: an idle settle, up a little and leaning one way, then the other. */
-.sit .img {
-  animation: sitIdle 2.5s ease-in-out infinite;
+/* ── Sitting: head looking about, legs dangling together, body bobbing ─────────────────── */
+.sit .bobber {
+  animation: bodyBob 2.5s ease-in-out infinite;
 }
-@keyframes sitIdle {
-  0%, 100% { transform: translateY(0) rotate(0deg); }
-  33% { transform: translateY(-3px) rotate(1deg); }
-  66% { transform: translateY(-1px) rotate(-1deg); }
+.sit .head {
+  animation: headIdle 3s ease-in-out infinite;
+}
+.sit .legL,
+.sit .legR {
+  animation: legsDangle 1.6s ease-in-out infinite;
+}
+@keyframes bodyBob {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-3px); }
+}
+@keyframes headIdle {
+  0%, 100% { transform: rotate(0deg); }
+  30% { transform: rotate(-5deg); }
+  70% { transform: rotate(5deg); }
+}
+@keyframes legsDangle {
+  0%, 100% { transform: rotate(-10deg); }
+  50% { transform: rotate(10deg); }
 }
 
-/* Walking: rising on each step and rocking from one foot to the other; mirrored (--dir: -1) when going left. */
-.walk .img {
-  animation: humanWalk 0.6s ease-in-out infinite;
+/* ── Walking: legs in turn (one forward, one back), head looking left and right, a step's bounce ─ */
+.walk .bobber {
+  animation: stepBounce 0.3s ease-in-out infinite alternate;
 }
-@keyframes humanWalk {
-  0% { transform: scaleX(var(--dir)) translateY(0) rotate(0deg); }
-  15% { transform: scaleX(var(--dir)) translateY(-6px) rotate(-1.5deg); }
-  30% { transform: scaleX(var(--dir)) translateY(0) rotate(0deg); }
-  45% { transform: scaleX(var(--dir)) translateY(-6px) rotate(1.5deg); }
-  60% { transform: scaleX(var(--dir)) translateY(0) rotate(0deg); }
-  75% { transform: scaleX(var(--dir)) translateY(-6px) rotate(-1.5deg); }
-  100% { transform: scaleX(var(--dir)) translateY(0) rotate(0deg); }
+.walk .head {
+  animation: headLook 3s ease-in-out infinite;
+}
+.walk .legL {
+  animation: leftLegWalk 0.6s ease-in-out infinite;
+}
+.walk .legR {
+  animation: rightLegWalk 0.6s ease-in-out infinite;
+}
+@keyframes stepBounce {
+  from { transform: translateY(0); }
+  to { transform: translateY(-4px); }
+}
+@keyframes headLook {
+  0% { transform: rotate(-8deg); }
+  25% { transform: rotate(0deg); }
+  50% { transform: rotate(8deg); }
+  75% { transform: rotate(0deg); }
+  100% { transform: rotate(-8deg); }
+}
+/*
+ * Seen from the front, a walking leg does not swing sideways far: it lifts. So the legs take turns, half a stride apart: one lifts
+ * (shorter, swinging a little out) while the other carries him, then they change over. (Opposite ±20° swings make the legs cross and
+ * spread like a jumping jack.)
+ */
+@keyframes leftLegWalk {
+  0%, 50%, 100% { transform: translateY(0) rotate(0deg) scaleY(1); }
+  25% { transform: translateY(-5px) rotate(7deg) scaleY(0.93); }
+}
+@keyframes rightLegWalk {
+  0%, 50%, 100% { transform: translateY(0) rotate(0deg) scaleY(1); }
+  75% { transform: translateY(-5px) rotate(-7deg) scaleY(0.93); }
 }
 
-/* Running to the middle of the screen after a request is sent: the same step, faster. */
-.run .img {
-  animation: humanWalk 0.35s ease-in-out infinite;
+/* Running to the middle after a request is sent: the same stride, faster. */
+.run .bobber {
+  animation: stepBounce 0.18s ease-in-out infinite alternate;
+}
+.run .legL {
+  animation: leftLegWalk 0.35s ease-in-out infinite;
+}
+.run .legR {
+  animation: rightLegWalk 0.35s ease-in-out infinite;
 }
 
 /* ── His shadow on the ground: still when he stands, shifting with his weight as he walks ───── */
@@ -116,18 +193,21 @@
   100% { opacity: 0; }
 }
 
-/* Standing (saying something, hovered, at the end of a walk, on a phone): a gentle bob. */
-.stand .img {
-  animation: standBob 2s ease-in-out infinite;
+/* Standing (saying something, hovered, at the end of a walk, on a phone): a gentle bob, the head looking about. */
+.stand .bobber {
+  animation: bodyBob 2s ease-in-out infinite;
 }
-@keyframes standBob {
-  0%, 100% { transform: scaleX(var(--dir)) translateY(0); }
-  50% { transform: scaleX(var(--dir)) translateY(-3px); }
+.stand .head {
+  animation: headIdle 3s ease-in-out infinite;
 }
 
-/* After a request is sent: two happy jumps. */
-.happy .img {
+/* After a request is sent: two happy jumps, legs kicking. */
+.happy .bobber {
   animation: happyBounce 0.6s ease 2;
+}
+.happy .legL,
+.happy .legR {
+  animation: legsDangle 0.3s ease-in-out 4;
 }
 @keyframes happyBounce {
   0%, 100% { transform: translateY(0); }
@@ -137,7 +217,8 @@
 }
 
 /* Hidden tab: everything holds still. */
-.paused .img,
+.paused .bobber,
+.paused .part,
 .paused .shadow,
 .paused .step {
   animation-play-state: paused;
@@ -186,5 +267,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .img, .bubble, .shadow, .step { animation: none !important; transition: none; }
+  .bobber, .part, .bubble, .shadow, .step { animation: none !important; }
+  .puppet, .bubble { transition: none; }
 }

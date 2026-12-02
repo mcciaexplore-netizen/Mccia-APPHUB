@@ -41,6 +41,17 @@ const WALK_LINES = ["Hii! 👋", "Hey there! 😊", "Design karo! 🎨", "Dekh r
 const CLICK_LINES = ["Mujhe disturb mat karo! 😤", "Busy hoon main! 💼", "Kya chahiye? 🤔"];
 const pick = (xs: string[]) => xs[Math.floor(Math.random() * xs.length)];
 
+/**
+ * The puppet's parts: where each sits in the picture (share of its height and width), drawn in this order (later on top). Cut at his neck
+ * (about 24% down) and hips (about 57%), each overlapping its neighbour a little so no seam opens when a part turns.
+ */
+const PARTS = [
+  { key: "legL", top: 0.56, height: 0.44, left: 0, width: 0.5 },
+  { key: "legR", top: 0.56, height: 0.44, left: 0.5, width: 0.5 },
+  { key: "body", top: 0.22, height: 0.36, left: 0, width: 1 },
+  { key: "head", top: 0, height: 0.26, left: 0, width: 1 },
+] as const;
+
 /** The event the request form fires once a request has been accepted. */
 export const DESIGN_REQUEST_SENT = "design:request-submitted";
 
@@ -129,6 +140,7 @@ export function Mascot() {
 
   const base = phone ? PHONE_SIZE : SIZE;
   const size = big ? BIG_SIZE : base;
+  const baseW = base * RATIO;
 
   // The loop: where he is and what he is doing.
   useEffect(() => {
@@ -329,6 +341,7 @@ export function Mascot() {
       <button
         type="button"
         className={`${styles.character} ${styles[shown]} ${paused ? styles.paused : ""}`}
+        style={{ width: size * RATIO, height: size }}
         onClick={() => {
           const st = s.current;
           if (st.mode === "run" || st.mode === "celebrate" || st.mode === "return") return;
@@ -347,16 +360,22 @@ export function Mascot() {
         <span aria-hidden className={styles.shadow} />
         <span aria-hidden className={`${styles.step} ${styles.stepL}`} />
         <span aria-hidden className={`${styles.step} ${styles.stepR}`} />
-        <Image
-          src={SRC}
-          alt=""
-          width={Math.round(size * RATIO)}
-          height={size}
-          draggable={false}
-          className={styles.img}
-          style={{ height: size, width: "auto", ["--dir" as string]: dir }}
-          priority
-        />
+        <span className={styles.puppet} style={{ width: baseW, height: base, transform: `scale(${size / base})` }}>
+          <span className={styles.flip} style={{ transform: `scaleX(${dir})` }}>
+            <span className={styles.bobber}>
+              {PARTS.map((part) => (
+                <span
+                  key={part.key}
+                  className={`${styles.part} ${styles[part.key] ?? ""}`}
+                  style={{ top: part.top * base, height: part.height * base, left: part.left * baseW, width: part.width * baseW }}
+                >
+                  <Image src={SRC} alt="" width={Math.round(baseW)} height={base} draggable={false} priority
+                    style={{ width: baseW, height: base, top: -part.top * base, left: -part.left * baseW }} />
+                </span>
+              ))}
+            </span>
+          </span>
+        </span>
         {bubble && (
           <span role="status" className={`${styles.bubble} ${bubble.big ? styles.big : ""} ${bubbleOn ? styles.bubbleOn : ""}`}>
             {bubble.text.split("\n").map((l, i) => <span key={i} className="block">{l}</span>)}
