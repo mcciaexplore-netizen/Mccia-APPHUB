@@ -105,7 +105,7 @@ export function RequestForm({
       });
       if (res.ok) {
         setDone({ number: res.data.number, trackingUrl: res.data.trackingUrl });
-        // Sourabh Sir (the Design pages' mascot) celebrates a request sent.
+        // Sourabh Sir (DesignerMascot) faces you and celebrates a request sent.
         window.dispatchEvent(new CustomEvent("design:request-submitted"));
         window.scrollTo({ top: 0, behavior: "smooth" });
       } else setError(res.error);

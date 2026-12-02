@@ -5,6 +5,7 @@ import { listDepartmentNames } from "@/lib/design/host-adapter";
 import { istDate } from "@/lib/design/rules";
 import { PageHeader } from "@/components/design/ui";
 import { RequestForm } from "@/components/design/request/request-form";
+import { DesignerMascot } from "@/components/mascot/DesignerMascot";
 
 /**
  * Request a design: open to every signed-in hub user. The request lands in Pending Review for a design lead. The earliest delivery date is
@@ -25,6 +26,8 @@ export default async function RequestPage() {
         today={today}
         holidays={[...holidays].filter((d) => d >= today)}
       />
+      {/* Sourabh Sir, on the "What do you need?" card's top edge (NEXT_PUBLIC_DESIGN_MASCOT=off hides him). */}
+      <DesignerMascot />
     </div>
   );
 }

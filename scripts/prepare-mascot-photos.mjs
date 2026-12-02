@@ -1,7 +1,7 @@
-// Prepares Sourabh Sir's photo frames for the mascot's flipbook (src/components/mascot/Mascot.tsx): takes the photos in a folder, makes
+// Prepares Sourabh Sir's photo frames for the mascot's flipbook (src/components/mascot/DesignerMascot.tsx): takes the photos in a folder, makes
 // the teal backdrop transparent, crops every frame to the SAME box (the union of where he is in all of them, so he keeps his size and
 // place from frame to frame), scales them to 400 px tall and saves them to public/mascot/photos/ under the names the mascot looks for.
-// It also writes src/components/mascot/photos.json, the list of frames there, which the mascot builds its sequences from.
+// The mascot (src/components/mascot/DesignerMascot.tsx) uses them by these names.
 //
 //   node scripts/prepare-mascot-photos.mjs [Photos]
 //
@@ -9,7 +9,7 @@
 // The photos from 2 December 2026 are a turnaround (he stands; front, back and both sides), named here by angle for the spin.
 
 import sharp from "sharp";
-import { mkdir, readdir, writeFile } from "node:fs/promises";
+import { mkdir, readdir } from "node:fs/promises";
 
 const from = process.argv[2] ?? "Photos";
 const out = "public/mascot/photos";
@@ -95,6 +95,4 @@ for (const c of cut) {
   frames.push(name);
   console.log(`  ${name}  ${info.width} × ${info.height}  ${(info.size / 1024).toFixed(0)} KB`);
 }
-const ratio = Math.round((region.width / region.height) * 10000) / 10000;
-await writeFile("src/components/mascot/photos.json", `${JSON.stringify({ frames: frames.sort(), ratio }, null, 2)}\n`);
-console.log(`src/components/mascot/photos.json: ${frames.length} frames, width / height ${ratio}`);
+console.log(`${frames.length} frames in ${out}: ${frames.sort().join(", ")}`);
