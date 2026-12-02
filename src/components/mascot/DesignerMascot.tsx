@@ -194,6 +194,9 @@ const facingOf = (v: View): Facing =>
 const celebrating = (n: StateName) => n.startsWith("CELEBRATE");
 
 const ALL_FRAMES = Object.values(F);
+/** The hub's sticky top bar, and the smallest he is drawn when the space above the card is tight. */
+const TOP_BAR_PX = 64;
+const MIN_HEIGHT_PX = 70;
 
 function useMedia(query: string): boolean {
   return useSyncExternalStore(
@@ -255,6 +258,8 @@ export function DesignerMascot({ enabled = true }: { enabled?: boolean }) {
   const [bubble, setBubble] = useState<{ text: string; on: boolean }>({ text: "", on: false });
   /** Too near the top bar for a bubble above his head: it goes beside his head instead. */
   const [bubbleBeside, setBubbleBeside] = useState(false);
+  /** His height: as tall as the config says, but never taller than the space between the top bar and the card (fitted in measure). */
+  const [height, setHeight] = useState<number>(MASCOT_CONFIG.heightPx);
 
   // Preload every frame, and say once which pictures would complete him.
   useEffect(() => {
@@ -270,8 +275,8 @@ export function DesignerMascot({ enabled = true }: { enabled?: boolean }) {
     if (off || !mounted) return;
     const el = layer.current;
     if (!el) return;
-    const H = MASCOT_CONFIG.heightPx;
-    const W = H * RATIO;
+    let H: number = MASCOT_CONFIG.heightPx;
+    let W = H * RATIO;
     const ctx: Ctx = { greeted: false, start: 0, mid: 0, edge: 0, resume: null };
     let state: StateName = "IDLE_SITTING_FRONT";
     let elapsed = 0;
@@ -319,6 +324,15 @@ export function DesignerMascot({ enabled = true }: { enabled?: boolean }) {
       if (!card || !host) return null;
       const h = host.getBoundingClientRect();
       const r = card.getBoundingClientRect();
+      // Fit him into the space above the card on the page (measured on the page, not the screen, so scrolling never resizes him): with
+      // his feet on the card, his head stays clear of the top bar.
+      const room = r.top + window.scrollY - TOP_BAR_PX - 10;
+      const fit = Math.round(Math.max(MIN_HEIGHT_PX, Math.min(MASCOT_CONFIG.heightPx, room)));
+      if (fit !== H) {
+        H = fit;
+        W = H * RATIO;
+        setHeight(fit);
+      }
       const left = r.left - h.left;
       const right = r.right - h.left;
       ctx.start = Math.max(left + 12, Math.min(headingEnd() - h.left + 24, right - W - 12));
@@ -411,12 +425,12 @@ export function DesignerMascot({ enabled = true }: { enabled?: boolean }) {
       // A bubble needs ~60px above his head; nearer the top bar (64px) than that, it goes beside him, and never higher than just under
       // the top bar (when the page is scrolled so far that his head is under it, the bubble moves down beside his body).
       const screenTop = m.hostTop + top;
-      const b = screenTop < 64 + 64;
+      const b = screenTop < TOP_BAR_PX + 64;
       if (b !== beside) {
         beside = b;
         setBubbleBeside(b);
       }
-      el.style.setProperty("--bubble-top", `${Math.round(Math.min(H - 34, Math.max(4, 64 + 8 - screenTop)))}px`);
+      el.style.setProperty("--bubble-top", `${Math.round(Math.min(H - 34, Math.max(4, TOP_BAR_PX + 8 - screenTop)))}px`);
       if (!still || celebrating(state)) raf = requestAnimationFrame(tick);
     };
 
@@ -461,7 +475,7 @@ export function DesignerMascot({ enabled = true }: { enabled?: boolean }) {
   }, [off, mounted, still]);
 
   if (off || !mounted) return null;
-  const H = MASCOT_CONFIG.heightPx;
+  const H = height;
   const W = H * RATIO;
   const img = (src: string, extra: React.CSSProperties = {}) => (
     // eslint-disable-next-line @next/next/no-img-element -- frames swap several times a second (all preloaded)
