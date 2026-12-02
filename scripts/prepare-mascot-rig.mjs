@@ -2,10 +2,10 @@
 // behind it (src/components/mascot/DesignerMascot.tsx). From public/mascot/photos/ (made by prepare-mascot-photos.mjs) it writes
 // public/mascot/rig/:
 //
-//   side-right-body.png, side-left-body.png   the profile photos without the near arm; where the arm covered the shirt or the trousers,
+//   side-right-body.webp, side-left-body.webp   the profile photos without the near arm; where the arm covered the shirt or the trousers,
 //                                             the gap is filled by mirroring the cloth beside it (row by row), so the body stays whole
-//   side-right-arm.png,  side-left-arm.png    the near arm alone (shoulder to fingers); the mascot also uses it, shaded, as the far arm
-//   front-body.png, front-arm.png             the front photo without / with only his right arm (it hangs clear of his body, so the
+//   side-right-arm.webp,  side-left-arm.webp    the near arm alone (shoulder to fingers); the mascot also uses it, shaded, as the far arm
+//   front-body.webp, front-arm.webp             the front photo without / with only his right arm (it hangs clear of his body, so the
 //                                             space it leaves is simply background), for the wave
 //
 //   node scripts/prepare-mascot-rig.mjs
@@ -37,9 +37,11 @@ async function mask(w, h, outline, grow = 2) {
 
 await mkdir(out, { recursive: true });
 for (const [name, arm] of Object.entries(ARMS)) {
-  const { data, info } = await sharp(`${from}/${name}.png`).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  const { data, info } = await sharp(`${from}/${name}.webp`).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
   const { width: w, height: h } = info;
-  const m = await mask(w, h, arm.outline, arm.grow);
+  // Pixel sizes below were set on 400px frames; they scale with the frame.
+  const px = h / 400;
+  const m = await mask(w, h, arm.outline, (arm.grow ?? 4) * px);
   const inArm = (x, y) => m[y * w + x] > 127;
   const opaque = (x, y) => data[(y * w + x) * 4 + 3] > 200;
 
@@ -160,26 +162,111 @@ for (const [name, arm] of Object.entries(ARMS)) {
       body[p * 4 + 3] = 255;
     }
   }
-  for (let pass = 0; pass < 80; pass++) {
-    for (let p = 0; p < w * h; p++) {
-      if (!hole[p]) continue;
-      const x = p % w;
-      let r = 0, g = 0, b = 0, n = 0;
-      // Shirt is blended only from shirt, trouser only from trouser (above / below the hem), so no brown bleeds into the beige.
-      const above = p < hemY * w;
-      for (const q of [p - 1, p + 1, p - w, p + w]) {
-        if (q < 0 || q >= w * h || (q === p - 1 && x === 0) || (q === p + 1 && x === w - 1) || body[q * 4 + 3] < 200) continue;
-        if (q < hemY * w !== above) continue;
-        r += body[q * 4]; g += body[q * 4 + 1]; b += body[q * 4 + 2]; n++;
+  // Across each row the patch shades from the cloth on one side of it to the cloth on the other (as the light falls across him), then is
+  // smoothed down the column a little so rows do not streak. Shirt rows read only shirt, trouser rows only trouser.
+  const sampleSide = (y, x0, step) => {
+    const acc = [0, 0, 0];
+    let n = 0;
+    // A few pixels out from the gap (clear of the arm's soft edge), and never skin (red well above green), only cloth.
+    for (let k = Math.round(2 * px); k <= 9 * px; k++) {
+      const x = x0 + step * k;
+      if (x < 0 || x >= w) break;
+      const q = y * w + x;
+      if (hole[q] || body[q * 4 + 3] < 200 || data[q * 4] - data[q * 4 + 1] > 52) continue;
+      for (let c = 0; c < 3; c++) acc[c] += data[q * 4 + c];
+      n++;
+    }
+    return n ? acc.map((v) => v / n) : null;
+  };
+  for (let y = 0; y < h; y++) {
+    let x = 0;
+    while (x < w) {
+      if (!hole[y * w + x]) { x++; continue; }
+      const a = x;
+      while (x < w && hole[y * w + x]) x++;
+      const b = x - 1;
+      const L = sampleSide(y, a, -1);
+      const Rc = sampleSide(y, b, 1);
+      for (let xx = a; xx <= b; xx++) {
+        const t = b > a ? (xx - a) / (b - a) : 0.5;
+        const q = y * w + xx;
+        for (let c = 0; c < 3; c++) {
+          const l = L ? L[c] : Rc ? Rc[c] : body[q * 4 + c];
+          const r = Rc ? Rc[c] : l;
+          body[q * 4 + c] = l + (r - l) * t;
+        }
       }
-      if (n) { body[p * 4] = r / n; body[p * 4 + 1] = g / n; body[p * 4 + 2] = b / n; }
+    }
+  }
+  for (let pass = 0; pass < Math.round(40 * px); pass++) {
+    for (let p = w; p < w * (h - 1); p++) {
+      if (!hole[p]) continue;
+      const above = p < hemY * w;
+      const up = hole[p - w] && (p - w < hemY * w) === above ? p - w : p;
+      const dn = hole[p + w] && (p + w < hemY * w) === above ? p + w : p;
+      for (let c = 0; c < 3; c++) body[p * 4 + c] = (body[up * 4 + c] + 2 * body[p * 4 + c] + body[dn * 4 + c]) / 4;
+    }
+  }
+  // Match the light: each patch (shirt, trouser) is brought to the average colour of the real cloth round it (a band either side of the
+  // gap, same zone), so it is neither darker nor lighter than what it continues.
+  if (arm.fill) {
+    let x0 = w, x1 = 0;
+    for (let p = 0; p < w * h; p++) if (hole[p]) { const x = p % w; x0 = Math.min(x0, x); x1 = Math.max(x1, x); }
+    // The rows the patch covers in each zone: the reference cloth comes from those rows only (not the hair, neck or feet).
+    const rowsOf = (above) => {
+      let y0 = h, y1 = 0;
+      for (let p = 0; p < w * h; p++) if (hole[p] && (p < hemY * w) === above) { const y = (p / w) | 0; y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+      return [y0, y1];
+    };
+    const band = Math.round(28 * px);
+    for (const above of [true, false]) {
+      const [ry0, ry1] = rowsOf(above);
+      const cloth = [0, 0, 0], patch = [0, 0, 0];
+      let nc = 0, np = 0;
+      for (let p = 0; p < w * h; p++) {
+        if ((p < hemY * w) !== above) continue;
+        const x = p % w;
+        if (hole[p]) { for (let c = 0; c < 3; c++) patch[c] += body[p * 4 + c]; np++; continue; }
+        const y = (p / w) | 0;
+        if (y < ry0 || y > ry1 || x < x0 - band || x > x1 + band || body[p * 4 + 3] < 250 || inArm(x, y)) continue;
+        if (data[p * 4] - data[p * 4 + 1] > 52) continue; // skin (the far hand), not cloth
+        for (let c = 0; c < 3; c++) cloth[c] += data[p * 4 + c];
+        nc++;
+      }
+      if (!nc || !np) continue;
+      const shift = cloth.map((v, c) => v / nc - patch[c] / np);
+      for (let p = 0; p < w * h; p++) {
+        if (!hole[p] || (p < hemY * w) !== above) continue;
+        for (let c = 0; c < 3; c++) body[p * 4 + c] = Math.max(0, Math.min(255, body[p * 4 + c] + shift[c]));
+      }
+    }
+  }
+  // The trouser part of the gap is real trouser: the leg runs straight down, so each pixel is copied from the same column just below the
+  // gap (its weave, its shading), and the copy is softened a few pixels into the cloth above it at the hem.
+  if (arm.fill) {
+    let bottom = -1;
+    for (let p = 0; p < w * h; p++) if (hole[p] && p >= hemY * w) bottom = Math.max(bottom, (p / w) | 0);
+    if (bottom > hemY) {
+      const D = bottom - hemY + Math.round(4 * px);
+      for (let p = hemY * w; p < w * h; p++) {
+        if (!hole[p]) continue;
+        const y = (p / w) | 0;
+        const x = p % w;
+        const sy = y + D;
+        if (sy >= h) continue;
+        const sp = sy * w + x;
+        if (hole[sp] || data[sp * 4 + 3] < 250 || data[sp * 4] - data[sp * 4 + 1] > 52) continue;
+        const k = Math.min(1, (y - hemY + 1) / (5 * px)); // blend in below the hem
+        for (let c = 0; c < 3; c++) body[p * 4 + c] = body[p * 4 + c] * (1 - k) + data[sp * 4 + c] * k;
+        hole[p] = 2; // real cloth now: no grain added below
+      }
     }
   }
   let seed = 7;
   const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647 - 0.5) * 6;
-  for (let p = 0; p < w * h; p++) if (hole[p]) { const j = rnd(); for (let c = 0; c < 3; c++) body[p * 4 + c] = Math.max(0, Math.min(255, body[p * 4 + c] + j)); }
-  const save = (buf, file) => sharp(buf, { raw: { width: w, height: h, channels: 4 } }).png({ compressionLevel: 9 }).toFile(`${out}/${file}`);
-  await save(body, `${name}-body.png`);
-  await save(armPx, `${name}-arm.png`);
-  console.log(`  ${name}-body.png, ${name}-arm.png  (${w} × ${h})`);
+  for (let p = 0; p < w * h; p++) if (hole[p] === 1) { const j = rnd(); for (let c = 0; c < 3; c++) body[p * 4 + c] = Math.max(0, Math.min(255, body[p * 4 + c] + j)); }
+  const save = (buf, file) => sharp(buf, { raw: { width: w, height: h, channels: 4 } }).webp({ quality: 92, alphaQuality: 100, effort: 6, smartSubsample: true }).toFile(`${out}/${file}`);
+  await save(body, `${name}-body.webp`);
+  await save(armPx, `${name}-arm.webp`);
+  console.log(`  ${name}-body.webp, ${name}-arm.webp  (${w} × ${h})`);
 }
