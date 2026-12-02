@@ -1,0 +1,103 @@
+/* Sourabh Sir, the Design pages' mascot (Mascot.tsx). The layer never takes clicks; only the character does. */
+
+.layer {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 9999;
+  pointer-events: none;
+  will-change: transform;
+  transition: top 0.6s ease;
+}
+
+.character {
+  position: relative;
+  display: block;
+  pointer-events: auto;
+  cursor: pointer;
+  background: none;
+  border: 0;
+  padding: 0;
+  filter: drop-shadow(0 4px 6px rgba(15, 23, 42, 0.25));
+}
+
+.character img {
+  display: block;
+  width: auto;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+
+.bob img {
+  animation: bob 1.6s ease-in-out infinite;
+}
+
+.walk img {
+  animation: step 0.5s ease-in-out infinite;
+}
+
+@keyframes bob {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-3px); }
+}
+
+@keyframes step {
+  0%, 100% { transform: translateY(0) rotate(0deg); }
+  25% { transform: translateY(-3px) rotate(-1.5deg); }
+  75% { transform: translateY(-3px) rotate(1.5deg); }
+}
+
+.bubble {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 50%;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  border-radius: 14px;
+  border: 1px solid var(--c-line, #e5e7eb);
+  background: var(--c-white, #fff);
+  color: var(--c-ink, #111827);
+  padding: 6px 12px;
+  font-size: 0.85rem;
+  font-weight: 600;
+  box-shadow: 0 6px 18px rgba(15, 23, 42, 0.18);
+  animation: pop 0.18s ease-out;
+  pointer-events: none;
+}
+
+.bubble::after {
+  content: "";
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  margin-left: -6px;
+  border: 6px solid transparent;
+  border-top-color: var(--c-white, #fff);
+}
+
+/* Near the right edge of the screen the bubble opens to the left, so it is never cut off. */
+.bubbleLeft {
+  left: auto;
+  right: 0;
+  transform: none;
+}
+.bubbleLeft::after {
+  left: auto;
+  right: 18px;
+}
+
+@keyframes pop {
+  from { opacity: 0; transform: translateX(-50%) scale(0.9); }
+  to { opacity: 1; transform: translateX(-50%) scale(1); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .layer { transition: none; }
+  .bob img, .walk img, .bubble { animation: none; }
+}
+
+.bubbleLeft { animation-name: popLeft; }
+@keyframes popLeft {
+  from { opacity: 0; transform: scale(0.9); }
+  to { opacity: 1; transform: scale(1); }
+}
