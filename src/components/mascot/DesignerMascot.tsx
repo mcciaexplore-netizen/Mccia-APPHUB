@@ -37,8 +37,8 @@ export const MASCOT_CONFIG = {
   speedPxPerS: 55,
   legSwingDeg: 20, // hip swing each way
   kneeBendDeg: 28, // the shin folds back this far as the leg swings forward
-  armSwingDeg: 20, // the near arm, from the shoulder, against the near leg
-  elbowBendDeg: 22, // the forearm bends forward as the arm swings forward
+  armSwingDeg: 14, // the near arm, from the shoulder, against the near leg (gentle: it mostly keeps covering its place on the body)
+  elbowBendDeg: 16, // the forearm bends forward as the arm swings forward
   greeting: "Hi! Aagaye aap?",
   celebrateMs: 3000,
   celebration: "We'll get right back! 🎨",
@@ -84,6 +84,8 @@ const WAVE_FORE_START = 0.425;
  */
 const HEAD_SCALE = 1.5;
 const HEAD_CUT_Y = 0.2;
+/** How long one photo takes to give way to the next in a turn (ms). */
+const FADE_MS = 150;
 const NECK_X: Record<string, number> = { [F.front]: 50, [F.q45]: 54, [F.right]: 47, [F.backR]: 50, [F.back]: 50, [F.backL]: 50, [F.left]: 53 };
 
 export const MISSING = [
@@ -245,6 +247,8 @@ export function DesignerMascot({ enabled = true }: { enabled?: boolean }) {
   const farFore = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const [view, setView] = useState<View>(fr(F.front, { breathe: true, tilt: true }));
+  /** The photo just left behind in a turn, kept solid under the new one while it fades in (so a turn flows instead of jumping). */
+  const [fading, setFading] = useState<Extract<View, { kind: "frame" }> | null>(null);
   const [bubble, setBubble] = useState<{ text: string; on: boolean }>({ text: "", on: false });
   /** Too near the top bar for a bubble above his head: it goes beside his head instead. */
   const [bubbleBeside, setBubbleBeside] = useState(false);
@@ -275,6 +279,8 @@ export function DesignerMascot({ enabled = true }: { enabled?: boolean }) {
     let last = 0;
     let visible = true;
     let lastViewKey = "";
+    let lastView: View | null = null;
+    let fadeTimer: ReturnType<typeof setTimeout> | null = null;
     let beside = false;
     let bubbleTimer: ReturnType<typeof setTimeout> | null = null;
     let stationary = false;
@@ -289,6 +295,14 @@ export function DesignerMascot({ enabled = true }: { enabled?: boolean }) {
       const key = JSON.stringify(v);
       if (key !== lastViewKey) {
         lastViewKey = key;
+        // From one photo to another (a turn): the old one fades out under the new one.
+        const prev = lastView;
+        if (prev?.kind === "frame" && v.kind === "frame" && !prev.wave && !v.wave && (prev.src !== v.src || !!prev.mirror !== !!v.mirror)) {
+          if (fadeTimer) clearTimeout(fadeTimer);
+          setFading(prev);
+          fadeTimer = setTimeout(() => setFading(null), FADE_MS + 20);
+        }
+        lastView = v;
         setView(v);
       }
     };
@@ -389,7 +403,8 @@ export function DesignerMascot({ enabled = true }: { enabled?: boolean }) {
         bodyRef.current.style.transform = "";
       }
       const top = m.groundY - H + 2;
-      el.style.transform = `translate3d(${Math.round(x)}px, ${Math.round(top)}px, 0)`;
+      // Sub-pixel: at 55px a second he moves under a pixel a frame; rounding would make him step in little jumps instead of gliding.
+      el.style.transform = `translate3d(${x.toFixed(2)}px, ${top.toFixed(2)}px, 0)`;
       // A bubble needs ~60px above his head; nearer the top bar (64px) than that, it goes beside him, and never higher than just under
       // the top bar (when the page is scrolled so far that his head is under it, the bubble moves down beside his body).
       const screenTop = m.hostTop + top;
@@ -435,6 +450,7 @@ export function DesignerMascot({ enabled = true }: { enabled?: boolean }) {
       io.disconnect();
       window.removeEventListener(DESIGN_REQUEST_SENT, onSent);
       if (bubbleTimer) clearTimeout(bubbleTimer);
+      if (fadeTimer) clearTimeout(fadeTimer);
       document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("resize", again);
       window.removeEventListener("scroll", again);
@@ -462,6 +478,30 @@ export function DesignerMascot({ enabled = true }: { enabled?: boolean }) {
     </div>
   );
 
+  /** One photo pose (standing, turning, greeting), with its larger head; the wave uses the body and the raised arm separately. */
+  const framePose = (v: Extract<View, { kind: "frame" }>) => (
+    <div className={`${styles.pose} ${v.breathe ? styles.breathe : ""} ${v.tilt ? styles.tilt : ""} ${v.hop ? styles.hop : ""} ${v.happy ? styles.happy : ""}`}>
+      {v.wave && v.src === F.front ? (
+        <>
+          {/* the body without its right arm, the arm raised from the shoulder, the head */}
+          {img(`${RIG}front-body.png`)}
+          <div className={`${styles.piece} ${v.wave === "up" ? styles.waving : styles.lowering}`} style={{ transformOrigin: WAVE_SHOULDER }}>
+            <div className={styles.piece} style={{ clipPath: `inset(0 0 ${(1 - WAVE_UPPER_END) * 100}% 0)` }}>{img(`${RIG}front-arm.png`)}</div>
+            <div className={`${styles.piece} ${styles.waveFore}`} style={{ clipPath: `inset(${WAVE_FORE_START * 100}% 0 0 0)`, transformOrigin: WAVE_ELBOW }}>
+              {img(`${RIG}front-arm.png`)}
+            </div>
+          </div>
+          {head(DIR + F.front, F.front)}
+        </>
+      ) : (
+        <>
+          {img(DIR + v.src, v.mirror ? { transform: "scaleX(-1)" } : {})}
+          {head(DIR + v.src, v.src, v.mirror)}
+        </>
+      )}
+    </div>
+  );
+
   const side = view.kind === "walk" ? view.side : "right";
   const sideFrame = side === "left" ? F.left : F.right;
   const body = `${RIG}side-${side}-body.png`;
@@ -479,26 +519,10 @@ export function DesignerMascot({ enabled = true }: { enabled?: boolean }) {
     <div ref={layer} className={styles.layer} style={{ width: W, height: H }} aria-hidden>
       <span className={`${styles.shadow} ${view.kind === "walk" ? styles.shadowWalk : ""}`} />
       {view.kind === "frame" ? (
-        <div className={`${styles.pose} ${view.breathe ? styles.breathe : ""} ${view.tilt ? styles.tilt : ""} ${view.hop ? styles.hop : ""} ${view.happy ? styles.happy : ""}`}>
-          {view.wave && view.src === F.front ? (
-            <>
-              {/* the body without its right arm, the arm raised from the shoulder, the head */}
-              {img(`${RIG}front-body.png`)}
-              <div className={`${styles.piece} ${view.wave === "up" ? styles.waving : styles.lowering}`} style={{ transformOrigin: WAVE_SHOULDER }}>
-                <div className={styles.piece} style={{ clipPath: `inset(0 0 ${(1 - WAVE_UPPER_END) * 100}% 0)` }}>{img(`${RIG}front-arm.png`)}</div>
-                <div className={`${styles.piece} ${styles.waveFore}`} style={{ clipPath: `inset(${WAVE_FORE_START * 100}% 0 0 0)`, transformOrigin: WAVE_ELBOW }}>
-                  {img(`${RIG}front-arm.png`)}
-                </div>
-              </div>
-              {head(DIR + F.front, F.front)}
-            </>
-          ) : (
-            <>
-              {img(DIR + view.src, view.mirror ? { transform: "scaleX(-1)" } : {})}
-              {head(DIR + view.src, view.src, view.mirror)}
-            </>
-          )}
-        </div>
+        <>
+          {fading && <div className={`${styles.fadeLayer} ${styles.fadeOut}`}>{framePose(fading)}</div>}
+          <div key={`${view.src}${view.mirror ? "m" : ""}`} className={`${styles.fadeLayer} ${fading ? styles.fadeIn : ""}`}>{framePose(view)}</div>
+        </>
       ) : (
         <div ref={bodyRef} className={styles.pose}>
           {/*

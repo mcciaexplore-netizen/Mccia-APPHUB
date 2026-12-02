@@ -24,6 +24,25 @@
 .piece {
   will-change: transform;
 }
+/*
+ * A turn: the new photo fades in over the one left behind, which stays solid underneath until it is covered (then goes), so he turns
+ * smoothly instead of jumping between photos, and is never see-through halfway.
+ */
+.fadeLayer {
+  position: absolute;
+  inset: 0;
+}
+.fadeIn {
+  animation: fadeIn 0.15s ease-out;
+}
+.fadeOut {
+  opacity: 1;
+}
+@keyframes fadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
 /* The far arm and leg: in his own shadow, a little darker (not so dark that they read as a dark patch). */
 .far {
   filter: brightness(0.86);
@@ -182,7 +201,8 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .breathe, .tilt, .hop, .happy, .shadowWalk, .lowering, .lowering .waveFore { animation: none; }
+  .breathe, .tilt, .hop, .happy, .shadowWalk, .lowering, .lowering .waveFore, .fadeIn, .fadeOut { animation: none; }
+  .fadeOut { display: none; }
   .waving { animation: none; transform: rotate(75deg); }
   .waving .waveFore { animation: none; transform: rotate(95deg); }
   .bubble { transition: none; }
