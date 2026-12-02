@@ -36,7 +36,10 @@ export const MASCOT_CONFIG = {
   sitDownMs: 1000,
   restMs: [15000, 30000] as const,
   speedPxPerS: 55,
-  legSwingDeg: 15,
+  legSwingDeg: 20, // hip swing each way
+  kneeBendDeg: 28, // the shin folds back this far as the leg swings forward
+  armSwingDeg: 20, // the near arm, from the shoulder, against the near leg
+  elbowBendDeg: 22, // the forearm bends forward as the arm swings forward
   greeting: "Hi! Aagaye aap?",
   celebrateMs: 3000,
   celebration: "We'll get right back! 🎨",
@@ -54,6 +57,35 @@ const LEG_CUT_Y = 0.56;
 const UPPER_END_Y = 0.64;
 const PIVOT_X = { right: 0.45, left: 0.55 };
 const LEG_LENGTH = 0.46; // hip to sole, share of height
+/** The knee (each leg bends there too): the thigh ends just below it, the shin starts just above it, so the joint never opens. */
+const KNEE = { y: 0.74, x: { right: 0.42, left: 0.58 } };
+const THIGH_END_Y = 0.79;
+const SHIN_CUT_Y = 0.71;
+/**
+ * The near arm on each profile photo (x%, y%): the upper arm (turning at the shoulder) and the forearm with the hand (turning again at the
+ * elbow). The photo's own arm, left in place under it, reads as the far arm.
+ */
+const NEAR_ARM = {
+  right: {
+    shoulder: "40% 27%", elbow: "42% 44%",
+    upper: "32% 30%, 50% 30%, 49% 40%, 49% 46%, 36% 46%, 33% 36%",
+    fore: "35% 42%, 49% 42%, 51% 48%, 57% 52%, 60% 56%, 58% 61%, 52% 63%, 45% 62%, 42% 57%, 40% 50%, 36% 46%",
+  },
+  left: {
+    shoulder: "60% 27%", elbow: "58% 44%",
+    upper: "50% 30%, 68% 30%, 67% 36%, 64% 46%, 51% 46%, 51% 40%",
+    fore: "51% 42%, 65% 42%, 64% 46%, 60% 50%, 58% 53%, 57% 58%, 54% 62%, 48% 63%, 43% 61%, 41% 57%, 43% 53%, 49% 49%",
+  },
+};
+/**
+ * The waving arm on the front photo: his right arm (on the viewer's left) hangs clear of his body from the sleeve down, so it can be cut
+ * out and raised; the body keeps the sleeve, and the gap left beside the torso is background. It turns at the sleeve's end.
+ */
+const WAVE_ARM = {
+  shoulder: "19% 35.5%",
+  arm: "12% 35.5%, 27% 35.5%, 24% 40%, 17% 47%, 15% 55%, 15% 62%, 6% 63%, 0% 59%, 1% 48%, 6% 40%",
+  body: "0% 0%, 100% 0%, 100% 100%, 0% 100%, 0% 64%, 16% 64%, 17% 55%, 20% 46%, 26% 39%, 27% 35.5%, 0% 35.5%",
+};
 
 export const MISSING = [
   "sitting cross-legged, facing front (2–4 frames with breathing)",
@@ -66,7 +98,7 @@ export const MISSING = [
 ];
 
 type View =
-  | { kind: "frame"; src: string; mirror?: boolean; breathe?: boolean; tilt?: boolean; hop?: boolean; happy?: boolean }
+  | { kind: "frame"; src: string; mirror?: boolean; breathe?: boolean; tilt?: boolean; hop?: boolean; happy?: boolean; /** Front only: hand up, waving / coming down. */ wave?: "up" | "down" }
   | { kind: "walk"; side: "right" | "left" };
 
 type StateName =
@@ -105,7 +137,7 @@ const STATES: Record<StateName, State> = {
   TURN_RIGHT_TO_FRONT: { view: (p) => frameAt([fr(F.right), fr(F.q45), fr(F.front)], p), ms: () => MASCOT_CONFIG.turn90Ms, next: () => "NOTICE_USER" },
   NOTICE_USER: { view: () => fr(F.front, { tilt: true }), ms: () => MASCOT_CONFIG.noticeMs, next: () => "WAVE_FRONT" },
   WAVE_FRONT: {
-    view: () => fr(F.front, { tilt: true, breathe: true }),
+    view: () => fr(F.front, { tilt: true, breathe: true, wave: "up" }),
     ms: () => MASCOT_CONFIG.greetMs,
     next: () => "LOWER_HAND",
     onEnter: (c, say) => {
@@ -113,7 +145,7 @@ const STATES: Record<StateName, State> = {
       say(MASCOT_CONFIG.greeting, MASCOT_CONFIG.greetMs);
     },
   },
-  LOWER_HAND: { view: () => fr(F.front), ms: () => MASCOT_CONFIG.lowerHandMs, next: () => "TURN_FRONT_TO_RIGHT_AGAIN" },
+  LOWER_HAND: { view: () => fr(F.front, { wave: "down" }), ms: () => MASCOT_CONFIG.lowerHandMs, next: () => "TURN_FRONT_TO_RIGHT_AGAIN" },
   TURN_FRONT_TO_RIGHT_AGAIN: { view: (p) => frameAt([fr(F.front), fr(F.q45), fr(F.right)], p), ms: () => MASCOT_CONFIG.turn90Ms, next: () => "WALK_RIGHT_TO_EDGE" },
   WALK_RIGHT_TO_EDGE: { view: () => ({ kind: "walk", side: "right" }), walkTo: (c) => c.edge, next: () => "TURN_RIGHT_TO_LEFT" },
   // The turnaround: away from the visitor, round through the back, with a little hop.
@@ -134,7 +166,7 @@ const STATES: Record<StateName, State> = {
     next: () => "CELEBRATE",
   },
   CELEBRATE: {
-    view: () => fr(F.front, { happy: true }),
+    view: () => fr(F.front, { happy: true, wave: "up" }),
     ms: () => MASCOT_CONFIG.celebrateMs,
     next: () => "CELEBRATE_TURN_OUT",
     onEnter: (_c, say) => say(MASCOT_CONFIG.celebration, MASCOT_CONFIG.celebrateMs),
@@ -206,6 +238,10 @@ export function DesignerMascot({ enabled = true }: { enabled?: boolean }) {
   const layer = useRef<HTMLDivElement>(null);
   const nearLeg = useRef<HTMLDivElement>(null);
   const farLeg = useRef<HTMLDivElement>(null);
+  const nearShin = useRef<HTMLDivElement>(null);
+  const farShin = useRef<HTMLDivElement>(null);
+  const nearArm = useRef<HTMLDivElement>(null);
+  const nearFore = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const [view, setView] = useState<View>(fr(F.front, { breathe: true, tilt: true }));
   const [bubble, setBubble] = useState<{ text: string; on: boolean }>({ text: "", on: false });
@@ -322,8 +358,18 @@ export function DesignerMascot({ enabled = true }: { enabled?: boolean }) {
         const phase = (walked / stride) * Math.PI * 2;
         const a = MASCOT_CONFIG.legSwingDeg * Math.sin(phase);
         const fwd = v.side === "right" ? -1 : 1; // a forward swing turns the leg toward where he faces
+        // While a leg swings forward (its angle rising) its knee bends, the foot trailing; in stance the leg is straight.
+        const kNear = MASCOT_CONFIG.kneeBendDeg * Math.max(0, Math.cos(phase));
+        const kFar = MASCOT_CONFIG.kneeBendDeg * Math.max(0, -Math.cos(phase));
         if (nearLeg.current) nearLeg.current.style.transform = `rotate(${fwd * a}deg)`;
         if (farLeg.current) farLeg.current.style.transform = `rotate(${-fwd * a}deg)`;
+        if (nearShin.current) nearShin.current.style.transform = `rotate(${-fwd * kNear}deg)`;
+        if (farShin.current) farShin.current.style.transform = `rotate(${-fwd * kFar}deg)`;
+        // The near arm swings against the near leg (back as the leg goes forward); its forearm bends forward as it swings forward.
+        const armA = (a / MASCOT_CONFIG.legSwingDeg) * MASCOT_CONFIG.armSwingDeg;
+        if (nearArm.current) nearArm.current.style.transform = `rotate(${-fwd * armA}deg)`;
+        const armForward = Math.max(0, -a / MASCOT_CONFIG.legSwingDeg);
+        if (nearFore.current) nearFore.current.style.transform = `rotate(${fwd * MASCOT_CONFIG.elbowBendDeg * armForward}deg)`;
         // The body is lowest as the legs pass each other wide apart, highest as they pass: twice a stride.
         if (bodyRef.current) bodyRef.current.style.transform = `translateY(${(-2 * Math.abs(Math.cos(phase))).toFixed(2)}px)`;
       } else if (bodyRef.current) {
@@ -381,24 +427,45 @@ export function DesignerMascot({ enabled = true }: { enabled?: boolean }) {
     <img src={DIR + src} alt="" draggable={false} className={styles.img} style={{ width: W, height: H, ...extra }} />
   );
 
+  const sideFrame = view.kind === "walk" && view.side === "left" ? F.left : F.right;
   return createPortal(
     <div ref={layer} className={styles.layer} style={{ width: W, height: H }} aria-hidden>
       <span className={`${styles.shadow} ${view.kind === "walk" ? styles.shadowWalk : ""}`} />
       {view.kind === "frame" ? (
         <div className={`${styles.pose} ${view.breathe ? styles.breathe : ""} ${view.tilt ? styles.tilt : ""} ${view.hop ? styles.hop : ""} ${view.happy ? styles.happy : ""}`}>
-          {img(view.src, view.mirror ? { transform: "scaleX(-1)" } : {})}
+          {view.wave && view.src === F.front ? (
+            <>
+              {/* the body without the waving arm, then the arm itself, raised from the shoulder */}
+              <div className={styles.piece} style={{ clipPath: `polygon(${WAVE_ARM.body})` }}>{img(F.front)}</div>
+              <div className={`${styles.piece} ${view.wave === "up" ? styles.waving : styles.lowering}`} style={{ clipPath: `polygon(${WAVE_ARM.arm})`, transformOrigin: WAVE_ARM.shoulder }}>
+                {img(F.front)}
+              </div>
+            </>
+          ) : (
+            img(view.src, view.mirror ? { transform: "scaleX(-1)" } : {})
+          )}
         </div>
       ) : (
         <div ref={bodyRef} className={styles.pose}>
-          {/* far leg (shaded, behind), near leg, then the body over the hips; all the same profile photo, each showing one part */}
-          <div ref={farLeg} className={`${styles.piece} ${styles.far}`} style={{ clipPath: `inset(${LEG_CUT_Y * 100}% 0 0 0)`, transformOrigin: `${PIVOT_X[view.side] * 100}% ${HIP_Y * 100}%` }}>
-            {img(view.side === "right" ? F.right : F.left)}
-          </div>
-          <div ref={nearLeg} className={styles.piece} style={{ clipPath: `inset(${LEG_CUT_Y * 100}% 0 0 0)`, transformOrigin: `${PIVOT_X[view.side] * 100}% ${HIP_Y * 100}%` }}>
-            {img(view.side === "right" ? F.right : F.left)}
-          </div>
-          <div className={styles.piece} style={{ clipPath: `inset(0 0 ${(1 - UPPER_END_Y) * 100}% 0)` }}>
-            {img(view.side === "right" ? F.right : F.left)}
+          {/*
+            All the same profile photo, each piece showing one part: the far leg (shaded, behind), the near leg, the body over the
+            hips (with the photo's own arm, which reads as the far arm), and the near arm on top. Each leg turns at the hip and its shin
+            again at the knee; the arm turns at the shoulder.
+          */}
+          {([[farLeg, farShin, true], [nearLeg, nearShin, false]] as const).map(([leg, shin, far]) => (
+            <div key={far ? "far" : "near"} ref={leg} className={`${styles.piece} ${far ? styles.far : ""}`} style={{ transformOrigin: `${PIVOT_X[view.side] * 100}% ${HIP_Y * 100}%` }}>
+              <div className={styles.piece} style={{ clipPath: `inset(${LEG_CUT_Y * 100}% 0 ${(1 - THIGH_END_Y) * 100}% 0)` }}>{img(sideFrame)}</div>
+              <div ref={shin} className={styles.piece} style={{ clipPath: `inset(${SHIN_CUT_Y * 100}% 0 0 0)`, transformOrigin: `${KNEE.x[view.side] * 100}% ${KNEE.y * 100}%` }}>
+                {img(sideFrame)}
+              </div>
+            </div>
+          ))}
+          <div className={styles.piece} style={{ clipPath: `inset(0 0 ${(1 - UPPER_END_Y) * 100}% 0)` }}>{img(sideFrame)}</div>
+          <div ref={nearArm} className={styles.piece} style={{ transformOrigin: NEAR_ARM[view.side].shoulder }}>
+            <div className={styles.piece} style={{ clipPath: `polygon(${NEAR_ARM[view.side].upper})` }}>{img(sideFrame)}</div>
+            <div ref={nearFore} className={styles.piece} style={{ clipPath: `polygon(${NEAR_ARM[view.side].fore})`, transformOrigin: NEAR_ARM[view.side].elbow }}>
+              {img(sideFrame)}
+            </div>
           </div>
         </div>
       )}

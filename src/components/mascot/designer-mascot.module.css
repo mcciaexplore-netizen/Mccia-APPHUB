@@ -92,6 +92,29 @@
   75% { transform: translateY(-3px); }
 }
 
+/*
+ * The wave: his hand comes up from his side (0.35s), then waves at the wrist end of the raised arm, to and fro; lowering brings it down.
+ * Clipped first and turned after, the arm keeps its own shape (no stretching).
+ */
+.waving {
+  animation: raise 0.35s ease-out forwards, wave 0.5s ease-in-out 0.35s infinite alternate;
+}
+@keyframes raise {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(132deg); }
+}
+@keyframes wave {
+  from { transform: rotate(132deg); }
+  to { transform: rotate(156deg); }
+}
+.lowering {
+  animation: lower 0.3s ease-in forwards;
+}
+@keyframes lower {
+  from { transform: rotate(140deg); }
+  to { transform: rotate(0deg); }
+}
+
 /* ── The speech bubble: above his head, tail down at him, fading in and out ─────────────── */
 .bubble {
   position: absolute;
@@ -125,6 +148,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .breathe, .tilt, .hop, .happy, .shadowWalk { animation: none; }
+  .breathe, .tilt, .hop, .happy, .shadowWalk, .lowering { animation: none; }
+  .waving { animation: none; transform: rotate(140deg); }
   .bubble { transition: none; }
 }
