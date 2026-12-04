@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import Image from "next/image";
+import { useMascotPerformance } from "./performance/use-mascot-performance";
 
 /**
  * The Design Team's mascot illustration on the Request a Design page (/design/request): the approved artwork
@@ -12,6 +13,10 @@ import Image from "next/image";
  * grow) and scrolls with the page, under the hub's sticky top bar. It is ~420px wide, narrower when the space beside the heading is
  * smaller (never under 300px), and hidden when there is not room for it beside the heading and description. Purely decorative: it never
  * takes clicks.
+ *
+ * He comes alive through pre-rendered frames of the same picture (./performance): when a design category is picked he shouts
+ * "ACHHA! … CHAHIYE!", and now and then he looks around. A frame replaces the picture while it shows; until the frames are drawn,
+ * the picture stays as it is (the voice still speaks).
  */
 
 const SRC = "/mascot/design-team-mascot.webp";
@@ -53,6 +58,7 @@ type Place = { left: number; top: number; width: number } | null;
 export function DesignTeamIllustration() {
   const box = useRef<HTMLDivElement>(null);
   const [place, setPlace] = useState<Place>(null);
+  const { state, frame, mouth } = useMascotPerformance();
 
   useEffect(() => {
     const el = box.current;
@@ -92,6 +98,8 @@ export function DesignTeamIllustration() {
     <div
       ref={box}
       aria-hidden
+      data-mascot-state={state}
+      data-mascot-mouth={mouth}
       style={{
         position: "absolute",
         left: place?.left ?? 0,
@@ -115,8 +123,18 @@ export function DesignTeamIllustration() {
         priority
         sizes="420px"
         draggable={false}
-        style={{ width: "100%", height: "100%", objectFit: "contain", display: "block" }}
+        style={{ width: "100%", height: "100%", objectFit: "contain", display: "block", visibility: frame ? "hidden" : "visible" }}
       />
+      {frame && (
+        // A pre-rendered frame of the whole picture (same canvas), already loaded and decoded: shown in place of it.
+        // eslint-disable-next-line @next/next/no-img-element
+        <img
+          src={frame}
+          alt=""
+          draggable={false}
+          style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "contain", display: "block" }}
+        />
+      )}
     </div>
   );
 }
