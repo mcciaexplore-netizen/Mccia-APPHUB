@@ -83,14 +83,19 @@ export function ProfileView({ base, person, caps, options, catalog, templates, o
     const r = await setAdminAreas(person.id, areas);
     if (r.ok) { toast.success("What this Admin may open is saved and recorded in the audit log"); refresh(); } else toast.error(r.error);
   });
-  const saveAccess = () => start(async () => {
-    // Taking access away is confirmed first: the person loses those applications at once.
+  const saveAccess = async () => {
+    // Taking access away is confirmed first: the person loses those applications at once. The question is asked BEFORE the save starts:
+    // asked inside the transition, the dialog would never appear (React holds a transition's updates until it ends), leaving the save
+    // waiting for an answer and the button greyed out for good.
     const removed = saved.filter((x) => !apps.includes(x));
     if (removed.length && !(await confirm({ title: "Take away access?", confirmLabel: "Save changes", danger: true,
       message: `${person.name} will lose ${removed.length} application${removed.length === 1 ? "" : "s"} straight away${apps.length > saved.length - removed.length ? ", and get the new ones ticked" : ""}.` }))) return;
-    const r = await setPersonAccess(person.id, apps);
-    if (r.ok) { setSaved(apps); toast.success(r.data.changed.length ? "Access saved and recorded in the audit log" : "Nothing to change"); refresh(); } else toast.error(r.error);
-  });
+    const want = apps;
+    start(async () => {
+      const r = await setPersonAccess(person.id, want);
+      if (r.ok) { setSaved(want); toast.success(r.data.changed.length ? "Access saved and recorded in the audit log" : "Nothing to change"); refresh(); } else toast.error(r.error);
+    });
+  };
   const setupLink = () => start(async () => {
     const r = await sendSetupLink(person.id);
     if (!r.ok) return toast.error(r.error);
