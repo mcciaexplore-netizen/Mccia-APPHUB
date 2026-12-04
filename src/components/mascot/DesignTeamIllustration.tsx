@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import Image from "next/image";
 import { useMascotPerformance } from "./performance/use-mascot-performance";
+import { BODY_LAYER, FRAME_H, FRAME_W, HEAD_LAYER, HEAD_PIVOT } from "./performance/frames";
 
 /**
  * The Design Team's mascot illustration on the Request a Design page (/design/request): the approved artwork
@@ -55,10 +56,15 @@ function headingEnd(): number {
 
 type Place = { left: number; top: number; width: number } | null;
 
+const LAYER: React.CSSProperties = { position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "contain", display: "block" };
+
 export function DesignTeamIllustration() {
   const box = useRef<HTMLDivElement>(null);
   const [place, setPlace] = useState<Place>(null);
-  const { state, frame, mouth } = useMascotPerformance();
+  const { state, frame, mouth, tilt, headFrame, layers, heads } = useMascotPerformance();
+  // Once the layers have loaded, the idle picture is the body with his head on top (the head tilts about his neck); a whole-picture
+  // frame (the shout) replaces both.
+  const layered = layers && !frame;
 
   useEffect(() => {
     const el = box.current;
@@ -100,6 +106,8 @@ export function DesignTeamIllustration() {
       aria-hidden
       data-mascot-state={state}
       data-mascot-mouth={mouth}
+      data-mascot-tilt={tilt.toFixed(1)}
+      data-mascot-head={headFrame ?? "centre"}
       style={{
         position: "absolute",
         left: place?.left ?? 0,
@@ -123,8 +131,33 @@ export function DesignTeamIllustration() {
         priority
         sizes="420px"
         draggable={false}
-        style={{ width: "100%", height: "100%", objectFit: "contain", display: "block", visibility: frame ? "hidden" : "visible" }}
+        style={{ width: "100%", height: "100%", objectFit: "contain", display: "block", visibility: frame || layered ? "hidden" : "visible" }}
       />
+      {layers && (
+        <div aria-hidden style={{ position: "absolute", inset: 0, visibility: layered ? "visible" : "hidden" }}>
+          {/* eslint-disable-next-line @next/next/no-img-element -- a layer of the same picture, preloaded by the hook */}
+          <img src={BODY_LAYER} alt="" draggable={false} style={LAYER} />
+          <div
+            style={{
+              position: "absolute",
+              inset: 0,
+              transform: `rotate(${tilt}deg)`,
+              transformOrigin: `${(HEAD_PIVOT.x / FRAME_W) * 100}% ${(HEAD_PIVOT.y / FRAME_H) * 100}%`,
+              // A slow, eased tilt when idle; quick little nods while he shouts.
+              transition: `transform ${state === "shouting" ? 160 : 700}ms cubic-bezier(0.45, 0, 0.55, 1)`,
+              willChange: "transform",
+            }}
+          >
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={HEAD_LAYER} alt="" draggable={false} style={LAYER} />
+            {/* Turned heads fade in over the centred one (which stays solid underneath, so he is never see-through mid-turn). */}
+            {heads.map((src) => (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img key={src} src={src} alt="" draggable={false} style={{ ...LAYER, opacity: headFrame === src ? 1 : 0, transition: "opacity 450ms ease-in-out" }} />
+            ))}
+          </div>
+        </div>
+      )}
       {frame && (
         // A pre-rendered frame of the whole picture (same canvas), already loaded and decoded: shown in place of it.
         // eslint-disable-next-line @next/next/no-img-element

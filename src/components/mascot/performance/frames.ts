@@ -8,9 +8,15 @@
  * Until a state has frames, it shows the existing illustration (the live mascot does not change). A listed frame that fails to
  * load is skipped, so a missing file never shows as a broken image.
  *
- * Expected files (names are a suggestion; only this list matters):
- *   look-left/01.webp …     idle: head turns to his left and back
- *   look-right/01.webp …    idle: head turns to his right and back
+ * The idle picture is drawn in two layers made by scripts/prepare-design-team-mascot.mjs (same canvas): the body (head painted out) and
+ * the head alone, which tilts sideways about his neck (HEAD_PIVOT) with CSS rotation. Tilting is the only thing done in code; turning
+ * the head left or right needs drawn head frames:
+ *
+ *   head/left-1.webp, head/left-2.webp    HEAD LAYER frames (transparent except his head, same canvas, neck at HEAD_PIVOT): his head
+ *   head/right-1.webp, head/right-2.webp  turned to his left / right, about 8° (-1) and 15–20° (-2). Listed below already: drop the
+ *                                         files in public/mascot/frames/head/ and he turns. One file per side (-2) also works.
+ *
+ * Whole-picture frames (replace the entire picture while shown):
  *   prepare/01.webp …       turns to the visitor, eyebrows up, hand rising to cup beside his mouth, leaning forward
  *   shout/body-01.webp …    (optional) shouting body loop: head moving with the emphasis, sound lines, mouth closed
  *   shout/mouth-closed.webp, shout/mouth-half.webp, shout/mouth-open.webp
@@ -20,6 +26,12 @@
 
 export const FRAME_W = 1255;
 export const FRAME_H = 316;
+
+/** The idle picture's two layers (scripts/prepare-design-team-mascot.mjs). */
+export const BODY_LAYER = "/mascot/design-team-mascot-body.webp";
+export const HEAD_LAYER = "/mascot/design-team-mascot-head.webp";
+/** Where his neck is on the canvas (px): the head tilts about this point. */
+export const HEAD_PIVOT = { x: 842, y: 215 };
 
 export type Mouth = "closed" | "half" | "open";
 
@@ -38,7 +50,6 @@ export type ShoutFrames = FrameSet & {
 };
 
 const f = (path: string) => `/mascot/frames/${path}`;
-void f; // used when frames are listed below, e.g. frames: [f("prepare/01.webp"), f("prepare/02.webp")]
 
 export const FRAMES: {
   lookLeft: FrameSet;
@@ -47,12 +58,16 @@ export const FRAMES: {
   shouting: ShoutFrames;
   recovery: FrameSet;
 } = {
-  lookLeft: { frames: [], frameMs: 120, minMs: 1400 },
-  lookRight: { frames: [], frameMs: 120, minMs: 1400 },
+  // Head-layer frames, from the centre outwards; missing files are skipped (then he only tilts).
+  lookLeft: { frames: [f("head/left-1.webp"), f("head/left-2.webp")], frameMs: 450, minMs: 0 },
+  lookRight: { frames: [f("head/right-1.webp"), f("head/right-2.webp")], frameMs: 450, minMs: 0 },
   prepare: { frames: [], frameMs: 70, minMs: 350 },
   shouting: { frames: [], frameMs: 110, minMs: 0, mouth: { closed: null, half: null, open: null } },
   recovery: { frames: [], frameMs: 80, minMs: 400 },
 };
+
+/** The head-layer frames (turning), drawn over the head layer. */
+export const headFrameSources = () => [...FRAMES.lookLeft.frames, ...FRAMES.lookRight.frames];
 
 /** Every file listed above, for preloading. */
 export function allFrameSources(): string[] {
