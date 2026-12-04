@@ -7,7 +7,7 @@ import { hideApprovalsCard } from "@/lib/approvals/flags";
 import { isSuper } from "@/lib/rbac";
 import { sitePath } from "@/lib/site-url";
 import { embeddedHubPath } from "@/lib/paymentdesk/paymentdesk.manifest";
-import { withRecruitmentTile } from "@/lib/recruitment/tile";
+import { isRecruitmentUrl, withRecruitmentTile } from "@/lib/recruitment/tile";
 
 /**
  * What the hub is allowed to know about an app. The URL of an outside application is deliberately absent. `ssoSlug` is set only for an
@@ -38,7 +38,7 @@ export const getAccessibleApps = cache(async (user: Pick<User, "id" | "role">): 
         .orderBy(asc(apps.sortOrder), asc(apps.name));
   const rows = await withRecruitmentTile(user, granted, async () => {
     const all = await db.select(cols).from(apps).innerJoin(departments, eq(departments.id, apps.departmentId)).where(live);
-    return all.find((a) => /^\/recruitment\/?$/.test(a.url)) ?? null;
+    return all.find((a) => isRecruitmentUrl(a.url)) ?? null;
   });
   return rows.map(({ ssoEnabled, ssoSlug, url, ...a }): HubApp => ({ ...a, ssoSlug: ssoEnabled ? ssoSlug : null, path: sitePath(url) ?? embeddedHubPath(url) }));
 });
