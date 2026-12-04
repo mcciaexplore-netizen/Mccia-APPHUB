@@ -11,6 +11,7 @@ import { priorityFor, priorityText } from "@/lib/design/sla";
 import { FileDrop } from "../file-drop";
 import { PriorityBadge } from "../ui";
 import { announceCategoryPicked } from "@/components/mascot/performance/use-mascot-performance";
+import { fillReticketAction } from "@/lib/design/actions/requests";
 
 /**
  * The request form, in four cards: what is needed (the designs, ticked), ONE request-details card for all of them (brief, languages, event,
@@ -38,7 +39,10 @@ export function RequestForm({
   minDelivery,
   today,
   holidays,
+  reticket = null,
 }: {
+  /** Filling in a re-ticket (DF-0008R) that a design lead reopened, instead of making a new request. */
+  reticket?: { id: string; number: string; parentNumber: string | null } | null;
   types: FormType[];
   departments: string[];
   defaultDepartment: string;
@@ -92,7 +96,7 @@ export function RequestForm({
     if (!chosen.length) return setError("Choose at least one kind of design.");
     if (!languages.length) return setError("Choose at least one language.");
     start(async () => {
-      const res = await submitRequest({
+      const input = {
         requirements: chosen,
         languages,
         brief,
@@ -103,7 +107,8 @@ export function RequestForm({
         deliveryDate: delivery,
         referenceLinks: links,
         fileIds,
-      });
+      };
+      const res = reticket ? await fillReticketAction(reticket.id, input) : await submitRequest(input);
       if (res.ok) {
         setDone({ number: res.data.number, trackingUrl: res.data.trackingUrl });
         // Sourabh Sir (DesignerMascot) faces you and celebrates a request sent.
@@ -121,8 +126,10 @@ export function RequestForm({
           <p className="text-sm ds-muted">Ticket</p>
           <p className="text-3xl font-extrabold text-[var(--ds-navy)]">{done.number}</p>
         </div>
-        <h2 className="text-xl font-bold text-ink">Your request has been submitted</h2>
-        <p className="max-w-md text-sm ds-muted">A design lead will review it shortly. We have emailed you a confirmation. Follow its progress with this link:</p>
+        <h2 className="text-xl font-bold text-ink">{reticket ? "Your new requirements have been added" : "Your request has been submitted"}</h2>
+        <p className="max-w-md text-sm ds-muted">
+          {reticket ? "The design team has been told and will pick it up." : "A design lead will review it shortly. We have emailed you a confirmation."} Follow its progress with this link:
+        </p>
         <div className="flex w-full max-w-lg items-center gap-2 rounded-lg border border-[var(--ds-navy-line)] bg-[var(--ds-navy-tint)] px-3 py-2">
           <a href={done.trackingUrl} className="min-w-0 flex-1 truncate text-left text-sm font-semibold text-[var(--ds-navy)] hover:underline" target="_blank" rel="noreferrer">
             {done.trackingUrl}
@@ -142,9 +149,15 @@ export function RequestForm({
           <Link href="/design/my-requests" className="btn btn-sm ds-btn-navy">
             See my requests
           </Link>
-          <button type="button" className="btn btn-sm btn-ghost" onClick={reset}>
-            Submit another request
-          </button>
+          {reticket ? (
+            <Link href="/design/request" className="btn btn-sm btn-ghost">
+              Submit another request
+            </Link>
+          ) : (
+            <button type="button" className="btn btn-sm btn-ghost" onClick={reset}>
+              Submit another request
+            </button>
+          )}
         </div>
       </div>
     );
@@ -154,6 +167,13 @@ export function RequestForm({
 
   return (
     <form key={formKey} onSubmit={submit} className="flex flex-col gap-6" noValidate={false}>
+      {reticket && (
+        // Not a card (rounded-[10px], no card class): the Design Team mascot keeps sitting on the "What do you need?" card.
+        <p className="rounded-[10px] border border-[var(--ds-navy-line)] bg-[var(--ds-navy-tint)] px-4 py-3 text-sm text-[var(--ds-navy)]">
+          <strong>Re-ticket {reticket.number}</strong>
+          {reticket.parentNumber ? ` (re-opened from ${reticket.parentNumber})` : ""}: add your new requirements below.
+        </p>
+      )}
       <Section title="What do you need?">
         <fieldset>
           <legend className="sr-only">Kinds of design</legend>

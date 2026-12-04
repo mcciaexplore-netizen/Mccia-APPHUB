@@ -18,6 +18,8 @@ import { ProofsTab } from "./proofs-tab";
 import { SourceTab } from "./source-tab";
 import { FigmaTab } from "./figma-tab";
 import { AnnotateTab } from "./annotate-tab";
+import { ClosePanel } from "./close-panel";
+import { isClosedState } from "@/lib/design/closing-rules";
 
 const MOVABLE: TicketStatus[] = ["new", "assigned", "in_progress", "waiting_on_requester", "in_review", "delivered", "closed", "closed_without_approval"];
 const TABS = [
@@ -98,7 +100,8 @@ export function TicketView({ d, viewer }: { d: TicketDetail; viewer: Viewer }) {
           </div>
         </div>
 
-        {locked && (
+        <ClosePanel d={d} lead={viewer.lead} />
+        {locked && !isClosedState(t.closeState) && (
           <p className="mt-3 flex items-center gap-2 rounded-lg bg-[var(--ds-grey-tint)] px-3 py-2 text-sm text-ink">
             <Lock size={15} /> This version is closed{t.status === "superseded" ? ": the requester asked for changes, which are on the newest version" : ""}. It can no longer be changed.
           </p>

@@ -414,6 +414,13 @@
       "when": 1796127468046,
       "tag": "0058_hr_profiles",
       "breakpoints": true
+    },
+    {
+      "idx": 59,
+      "version": "7",
+      "when": 1796371270704,
+      "tag": "0059_design_ticket_close",
+      "breakpoints": true
     }
   ]
 }

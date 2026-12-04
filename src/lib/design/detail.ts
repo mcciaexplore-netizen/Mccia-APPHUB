@@ -15,6 +15,8 @@ import { canWork, ticketForTeam, toCards, versionChain, type TicketCard } from "
 import { inPastDesigns, isLibraryFile } from "./library";
 import { isPostImage } from "./campaigns";
 import { changeCutoff, TEAM_CHANGES_ACTION } from "./rules";
+import { isClosedState, type CloseState, type ClosedInfo } from "./closing-rules";
+import { nextReticket } from "./closing";
 
 /** Everything the ticket page shows, in one load. */
 
@@ -54,6 +56,10 @@ export type TicketDetail = {
   assignable: { id: string; name: string }[];
   /** Whether a lead has kept this ticket's design in the library's Past Designs. */
   inPastDesigns: boolean;
+  /** Who closed it, when and why (closed tickets only). */
+  closed: ClosedInfo | null;
+  /** The number a re-ticket of this closed ticket would get (DF-0008R ...); null when it is not closed. */
+  nextReticket: string | null;
 };
 
 export async function ticketDetail(u: SessionUser, id: string): Promise<TicketDetail> {
@@ -75,7 +81,7 @@ export async function ticketDetail(u: SessionUser, id: string): Promise<TicketDe
     deliverablesFor([t]),
   ]);
   const fs = await filesByIds(atts.map((a) => a.fileId));
-  const people = await peopleByIds([t.requesterId, ...atts.map((a) => a.uploadedBy), ...pins.map((p) => p.authorId), ...logs.map((l) => l.userId)]);
+  const people = await peopleByIds([t.requesterId, t.closedBy, ...atts.map((a) => a.uploadedBy), ...pins.map((p) => p.authorId), ...logs.map((l) => l.userId)]);
   const allTypes = new Map([...types.values()].map((x) => [x.key, x]));
   const names = await typeNames();
   for (const [k, n] of names) if (!allTypes.has(k)) allTypes.set(k, { key: k, name: n, questions: [], id: "", slaHours: 0, effortHours: 0 });
@@ -115,7 +121,15 @@ export async function ticketDetail(u: SessionUser, id: string): Promise<TicketDe
     versions,
     assignable: assignable.map((p) => ({ id: p.id, name: p.name })),
     inPastDesigns: kept,
+    closed: closedInfo(t, card.closeState, t.closedBy ? (people.get(t.closedBy)?.name ?? "Former team member") : null),
+    nextReticket: isClosedState(card.closeState) ? (await nextReticket(t)).number : null,
   };
+}
+
+/** The closed banner's facts, or null for a ticket that is not closed. */
+export function closedInfo(t: Ticket, state: CloseState, byName: string | null): ClosedInfo | null {
+  if (!isClosedState(state)) return null;
+  return { at: (t.closedAt ?? null)?.toISOString() ?? null, by: byName, note: t.closeNote ?? "", withReview: state === "closed" };
 }
 
 // ── Pins on proofs ───────────────────────────────────────────────────────────

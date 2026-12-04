@@ -7,6 +7,7 @@ import { DesignError, requireRequester } from "@/lib/design/dal";
 import { requesterTicket } from "@/lib/design/requester-queries";
 import { isImage } from "@/lib/design/file-types";
 import { timeLeft, FINISHED_STATUSES } from "@/lib/design/rules";
+import { ClosedBanner } from "@/components/design/closed-banner";
 
 export const metadata = { title: "My request · Design Team Forms" };
 
@@ -69,6 +70,21 @@ export default async function RequesterTicketPage({ params }: { params: Promise<
           </div>
         )}
         {r.status === "superseded" && <p className="mt-3 text-sm ds-muted">You asked for changes: the design team is working on the next version.</p>}
+        {r.closed && (
+          <ClosedBanner info={r.closed} reticket={r.reticketedAs} reticketHref={(tid) => `/design/tickets/${tid}`}>
+            {!r.reticketedAs && <p className="mt-2 ds-muted">Changes needed? Contact the Design Team.</p>}
+          </ClosedBanner>
+        )}
+        {r.awaitingRequirements && !r.closed && (
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-lg bg-[var(--ds-amber-tint)] px-3 py-2 text-sm text-[#92400e]">
+            <span>
+              {r.reticketOf ? `${r.reticketOf.number} has been re-opened as ${r.number}. ` : ""}Please add your new requirements.
+            </span>
+            <Link href={`/design/request?reticket=${r.id}`} className="btn btn-sm ds-btn-navy">
+              Add requirements →
+            </Link>
+          </div>
+        )}
         <RequestActions r={r} viewLink={false} />
       </section>
 

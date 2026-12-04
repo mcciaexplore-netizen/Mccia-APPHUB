@@ -185,3 +185,31 @@ export async function cdrRequested(t: T & { assigneeId: string | null }, by: str
   const designer = t.assigneeId ? [...(await peopleByIds([t.assigneeId])).values()] : [];
   await tellTeam([...designer, ...(await listLeads())], t, `${by} asked for the source files of ${t.number}`, t.title, `cdrreq:${t.id}:${Date.now()}`);
 }
+
+/** A design lead closed the request (Design Admin's Close). */
+export async function closedByTeam(t: T & { requesterId: string }, withReview: boolean, note: string) {
+  await tellRequester(
+    t,
+    `Your design request ${t.number} has been closed`,
+    `Your design request "${t.title}" (${t.number}) has been closed by the design team (${withReview ? "closed with review" : "closed without review"}).${note ? `\n\nNote: ${note}` : ""}\n\nChanges needed? Contact the Design Team.`,
+    `closed:${t.id}`,
+    `/design/tickets/${t.id}`,
+  );
+}
+
+/** A lead reopened a closed request as a re-ticket: the requester adds their new requirements on the request form. */
+export async function reticketed(parent: T & { requesterId: string }, next: T) {
+  const link = `/design/request?reticket=${next.id}`;
+  await tellRequester(
+    { ...parent, id: next.id },
+    `Your closed ticket ${parent.number} has been re-opened as ${next.number}`,
+    `Your closed ticket ${parent.number} has been re-opened as ${next.number}. Please add your new requirements:\n${siteUrl()}${link}`,
+    `reticket:${next.id}`,
+    link,
+  );
+}
+
+/** The requester filled in a re-ticket: the leads hear about it like a new request (it is already accepted). */
+export async function reticketFilled(t: T, requesterName: string, summary: string) {
+  await tellTeam(await listLeads(), t, `New requirements on re-ticket ${t.number} from ${requesterName}`, `${t.title}\n\n${summary}`, `reticket-filled:${t.id}`);
+}
