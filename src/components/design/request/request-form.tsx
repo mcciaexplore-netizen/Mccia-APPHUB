@@ -10,6 +10,7 @@ import { dayLabel } from "@/lib/design/rules";
 import { priorityFor, priorityText } from "@/lib/design/sla";
 import { FileDrop } from "../file-drop";
 import { PriorityBadge } from "../ui";
+import { announceCategoryPicked } from "@/components/mascot/performance/use-mascot-performance";
 
 /**
  * The request form, in four cards: what is needed (the designs, ticked), ONE request-details card for all of them (brief, languages, event,
@@ -169,7 +170,10 @@ export function RequestForm({
                   }`}
                 >
                   <span className="min-w-0 flex-1">{t.name}</span>
-                  <input type="checkbox" className="ds-check" aria-label={t.name} checked={on} onChange={() => toggle(t.key)} />
+                  <input type="checkbox" className="ds-check" aria-label={t.name} checked={on} onChange={() => {
+                      if (!on) announceCategoryPicked(t.name); // the Design Team mascot calls it out
+                      toggle(t.key);
+                    }} />
                 </label>
               );
             })}
