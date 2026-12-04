@@ -64,6 +64,16 @@ export const assertRequester = () => assert("requester");
 export const assertTeam = () => assert("team");
 export const assertLead = () => assert("admin");
 export const assertSuperAdmin = () => assert("super");
+/** Anyone with Design Team Forms or in the creative team; the action itself decides further (e.g. re-ticket: a lead, or the ticket's requester). */
+export async function assertRequesterOrTeam(): Promise<SessionUser> {
+  if (!designEnabled()) throw new HttpError(404, "Not found");
+  const a = await resolveAccess();
+  if (a.status === "anonymous") throw new HttpError(401, "Please sign in again.");
+  if (await needsOwnPassword()) throw new HttpError(403, "Choose your own password first: you are still using the temporary one.");
+  const u = withFlags(a.user);
+  if (!u.requester && !u.member) throw new HttpError(403, "You do not have Design Team Forms.");
+  return u;
+}
 
 /** For server actions: what the page gets back. */
 export type ActionResult<T = void> = { ok: true; data: T; message?: string } | { ok: false; error: string };

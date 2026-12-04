@@ -7,6 +7,10 @@ import { contentOf, languagesOf } from "./form";
 import { deliverablesFor, type DeliverableDto } from "./deliverables-data";
 import { progressOf } from "./public";
 import { getTicket, listTickets, ticketForRequester, toCards, type TicketCard } from "./tickets";
+import { closedInfo } from "./detail";
+import { peopleByIds } from "./host-adapter";
+import { isClosedState, type ClosedInfo } from "./closing-rules";
+import { nextReticket } from "./closing";
 
 /**
  * My Requests and the requester's ticket page: the person's own requests, each with the proof waiting for them, the approved design and
@@ -70,6 +74,10 @@ export type RequesterTicket = MyRequest & {
   proof: { fileId: string; version: number; mime: string; fileName: string; approved: boolean } | null;
   steps: { label: string; at: string | null }[];
   history: { at: string; text: string }[];
+  /** Who closed it, when and why (closed requests only). */
+  closed: ClosedInfo | null;
+  /** The number a re-ticket would get (Request Changes → Re-ticket); null unless it is closed with no open re-ticket. */
+  nextReticket: string | null;
 };
 
 /** One of the person's own requests, for /design/tickets/[id]. Throws (not found) for anyone else's. */
@@ -87,5 +95,7 @@ export async function requesterTicket(u: SessionUser, id: string): Promise<Reque
     proof: shown && f ? { fileId: f.id, version: shown.version, mime: f.mime, fileName: f.fileName, approved: !r.pending } : null,
     steps: progress.steps,
     history: progress.history,
+    closed: closedInfo(t, r.closeState, t.closedBy ? ((await peopleByIds([t.closedBy])).get(t.closedBy)?.name ?? "The design team") : null),
+    nextReticket: isClosedState(r.closeState) && !r.reticketedAs?.open ? (await nextReticket(t)).number : null,
   };
 }

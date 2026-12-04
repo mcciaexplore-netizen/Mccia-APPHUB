@@ -8,6 +8,7 @@ import { createRequest } from "../tickets";
 import { closeAsRequester, decideAsRequester } from "../approvals";
 import { cdrDownloadLink, requestCdr } from "../cdr";
 import type { RequestInput } from "../form";
+import { fillReticket } from "../closing";
 
 /** What any signed-in hub user can do: upload files, submit a request, decide on a design, ask for and download source files. */
 
@@ -25,6 +26,15 @@ export async function submitRequest(input: RequestInput): Promise<ActionResult<{
   return run(async () => {
     const u = await assertRequester();
     const r = await createRequest(u, input);
+    refresh();
+    return r;
+  });
+}
+
+/** The requester's new requirements for a re-ticket (the request form opened with ?reticket=). */
+export async function fillReticketAction(ticketId: string, input: RequestInput): Promise<ActionResult<{ id: string; number: string; trackingUrl: string }>> {
+  return run(async () => {
+    const r = await fillReticket(await assertRequester(), ticketId, input);
     refresh();
     return r;
   });

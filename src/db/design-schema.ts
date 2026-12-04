@@ -1,4 +1,4 @@
-import { boolean, date, index, integer, jsonb, pgEnum, pgTable, real, smallint, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import { boolean, check, date, index, integer, jsonb, pgEnum, pgTable, real, smallint, text, timestamp, uniqueIndex, uuid, type AnyPgColumn } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 
 /**
@@ -95,10 +95,22 @@ export const tickets = pgTable(
     // requester approves each, and the ticket is Delivered only when all are approved; the requester then closes it. Tickets made before
     // this (false) keep the older flow, where one approved proof delivers the whole ticket.
     perItem: boolean("per_item").notNull().default(false),
+    // Closing and re-ticketing by a design lead (migration 0059). status_detail is the lead's view of the ticket beside the workflow
+    // `status`: 'reviewed' is set by Mark as reviewed; closing sets it to 'closed' / 'closed_without_review' (and `status` to closed /
+    // closed_without_approval, so everything else treats the ticket as closed). closed_by is a hub user id without a foreign key, as
+    // everywhere in this module. A re-ticket (DF-0008R, DF-0008R2 ...) is a new ticket pointing at the closed one it reopens.
+    statusDetail: text("status_detail").$type<StatusDetail>().default("open"),
+    closedAt: timestamp("closed_at", { withTimezone: true }),
+    closedBy: uuid("closed_by"),
+    closeNote: text("close_note").default(""),
+    parentTicketId: uuid("parent_ticket_id").references((): AnyPgColumn => tickets.id, { onDelete: "set null" }),
+    reticketNumber: integer("reticket_number").default(0),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
   (t) => [
+    check("design_tickets_status_detail_check", sql`${t.statusDetail} IN ('open', 'in_progress', 'reviewed', 'closed', 'closed_without_review')`),
+    index("design_tickets_parent_ticket_idx").on(t.parentTicketId),
     index("design_tickets_status_idx").on(t.status),
     index("design_tickets_assignee_idx").on(t.assigneeId),
     index("design_tickets_requester_idx").on(t.requesterId),
@@ -390,6 +402,8 @@ export const socialPosts = pgTable(
 
 export type DesignQuestion = { id: string; label: string; type: "text" | "select" | "number"; options?: string[]; required?: boolean };
 export type Ticket = typeof tickets.$inferSelect;
+export const STATUS_DETAILS = ["open", "in_progress", "reviewed", "closed", "closed_without_review"] as const;
+export type StatusDetail = (typeof STATUS_DETAILS)[number];
 export type DesignType = typeof designTypes.$inferSelect;
 export type TicketStatus = (typeof ticketStatusEnum.enumValues)[number];
 export type Priority = (typeof priorityEnum.enumValues)[number];

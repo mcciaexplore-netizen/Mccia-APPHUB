@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useState } from "react";
-import { Lock, MessageCircleQuestion, Trash2 } from "lucide-react";
+import { ArrowLeft, Lock, MessageCircleQuestion, Trash2 } from "lucide-react";
 import { Modal } from "@/components/Modal";
 import { useConfirm } from "@/components/ConfirmDialog";
 import type { Priority, TicketStatus } from "@/db/design-schema";
@@ -18,6 +18,8 @@ import { ProofsTab } from "./proofs-tab";
 import { SourceTab } from "./source-tab";
 import { FigmaTab } from "./figma-tab";
 import { AnnotateTab } from "./annotate-tab";
+import { ClosePanel } from "./close-panel";
+import { isClosedState } from "@/lib/design/closing-rules";
 
 const MOVABLE: TicketStatus[] = ["new", "assigned", "in_progress", "waiting_on_requester", "in_review", "delivered", "closed", "closed_without_approval"];
 const TABS = [
@@ -56,6 +58,11 @@ export function TicketView({ d, viewer }: { d: TicketDetail; viewer: Viewer }) {
 
   return (
     <div className="flex flex-col gap-5">
+      {t.reticketOf && (
+        <Link href={`/design/admin/tickets/${t.reticketOf.id}`} className="inline-flex items-center gap-1.5 self-start text-sm font-semibold text-[var(--ds-navy)] hover:underline">
+          <ArrowLeft size={15} aria-hidden /> Back to original ticket {t.reticketOf.number}
+        </Link>
+      )}
       <div className="ds-card px-5 py-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
@@ -98,7 +105,8 @@ export function TicketView({ d, viewer }: { d: TicketDetail; viewer: Viewer }) {
           </div>
         </div>
 
-        {locked && (
+        <ClosePanel d={d} lead={viewer.lead} />
+        {locked && !isClosedState(t.closeState) && (
           <p className="mt-3 flex items-center gap-2 rounded-lg bg-[var(--ds-grey-tint)] px-3 py-2 text-sm text-ink">
             <Lock size={15} /> This version is closed{t.status === "superseded" ? ": the requester asked for changes, which are on the newest version" : ""}. It can no longer be changed.
           </p>
