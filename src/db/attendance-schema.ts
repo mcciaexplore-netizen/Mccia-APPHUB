@@ -120,6 +120,48 @@ export const attendance = pgTable(
   (t) => [uniqueIndex("att_attendance_user_date_uq").on(t.userId, t.date), index("att_attendance_date_idx").on(t.date)],
 );
 
+/**
+ * The day's check-in → check-out sessions (migration 0060): someone may check out and in again the same day (a meeting, lunch outside).
+ * The day's row above stays the summary: its check-in is the first session's, its check-out the last one's (empty while a session is open),
+ * and its hours the sum of every session. At most one open session per day (the partial unique index), so two taps cannot open two.
+ */
+export const attSessions = pgTable(
+  "att_sessions",
+  {
+    id: id(),
+    attendanceId: uuid("attendance_id")
+      .notNull()
+      .references(() => attendance.id, { onDelete: "cascade" }),
+    userId: uuid("user_id").notNull(),
+    date: date("date").notNull(),
+    checkInTime: timestamp("check_in_time", { withTimezone: true }).notNull(),
+    checkOutTime: timestamp("check_out_time", { withTimezone: true }),
+    inMethod: checkInMethodEnum("in_method"),
+    inPlace: punchPlaceEnum("in_place"),
+    inLat: doublePrecision("in_lat"),
+    inLng: doublePrecision("in_lng"),
+    inIp: text("in_ip"),
+    inAccuracyM: doublePrecision("in_accuracy_m"),
+    inDistanceM: integer("in_distance_m"),
+    inArea: text("in_area"),
+    outMethod: checkInMethodEnum("out_method"),
+    outPlace: punchPlaceEnum("out_place"),
+    outLat: doublePrecision("out_lat"),
+    outLng: doublePrecision("out_lng"),
+    outIp: text("out_ip"),
+    outAccuracyM: doublePrecision("out_accuracy_m"),
+    outDistanceM: integer("out_distance_m"),
+    outArea: text("out_area"),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index("att_sessions_attendance_idx").on(t.attendanceId),
+    index("att_sessions_user_date_idx").on(t.userId, t.date),
+    uniqueIndex("att_sessions_one_open_uq").on(t.attendanceId).where(sql`${t.checkOutTime} is null`),
+  ],
+);
+export type AttSessionRow = typeof attSessions.$inferSelect;
+
 export const leaveTypes = pgTable("att_leave_types", {
   id: id(),
   name: text("name").notNull(),

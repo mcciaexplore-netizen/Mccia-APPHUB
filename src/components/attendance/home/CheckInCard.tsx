@@ -168,9 +168,8 @@ function Line({ label, value, tone = "text-(--att-text)" }: { label: string; val
 }
 
 /**
- * The check-in card: today and the shift; check-in time, time worked (large) and, until check-out opens, a countdown; then Check In or Check
- * Out. Check Out stays disabled until the day's hours are worked (7.5 by default) or a manager or HR approved an early check-out; the server
- * applies the same rules. A tap shows its result at once (it is saving); with no connection it is kept and sent on reconnecting.
+ * The check-in card: today and the shift; check-in time, time worked (large), then Check In or Check Out, at any time. Once several sessions
+ * a day are on (migration 0060), a check-out is followed by "Check In again", the day's sessions are listed and the time worked adds them up. A tap shows its result at once (it is saving); with no connection it is kept and sent on reconnecting.
  */
 export function CheckInCard({ card, userId }: { card: TodayCard; userId: string }) {
   const router = useRouter();
@@ -193,7 +192,9 @@ export function CheckInCard({ card, userId }: { card: TodayCard; userId: string 
   const showIn = local?.kind === "in" && !server?.checkIn;
   const showOut = local?.kind === "out" && !server?.checkOut;
   const checkIn = server?.checkIn ?? (showIn || queued?.kind === "in" ? new Date(local?.at ?? queued?.savedAt ?? now).toISOString() : null);
-  const checkOut = server?.checkOut ?? (showOut ? new Date(local!.at).toISOString() : null);
+  // Checking in again after a check-out (several sessions a day): shown as checked in at once, until the server's record says so too.
+  const reopened = card.multi && local?.kind === "in" && !!server?.checkOut && local.at > Date.parse(server.checkOut);
+  const checkOut = reopened ? null : (server?.checkOut ?? (showOut ? new Date(local!.at).toISOString() : null));
   const open = !!checkIn && !checkOut;
 
   useEffect(() => {
@@ -272,7 +273,13 @@ export function CheckInCard({ card, userId }: { card: TodayCard; userId: string 
     return () => clearTimeout(t);
   }, [online, queued]);
 
-  const workedMs = checkIn ? (checkOut ? Date.parse(checkOut) : now) - Date.parse(checkIn) : 0;
+  // Time worked: the finished sessions, plus the one running (from when it began to now, or to the check-out just tapped).
+  const serverOpen = !!server?.checkIn && !server?.checkOut;
+  const since = reopened ? local!.at : card.openSince ? Date.parse(card.openSince) : checkIn ? Date.parse(checkIn) : null;
+  const running = since != null && (serverOpen || reopened || showIn) ? (showOut ? local!.at : now) - since : 0;
+  const workedMs = (showIn ? 0 : card.closedWorkedMs) + Math.max(0, running);
+  // The day's sessions, listed once there is more than one.
+  const sessions = reopened ? [...card.sessions, { in: new Date(local!.at).toISOString(), out: null }] : card.sessions;
   const onLeave = card.leaveToday === "none";
   const done = !!checkOut;
   const busy = saving || locating || !!queued;
@@ -289,7 +296,7 @@ export function CheckInCard({ card, userId }: { card: TodayCard; userId: string 
   ].filter(Boolean);
 
   const accHint = loc.accuracy != null ? accuracyHint(loc.accuracy) : null;
-  const locHint = done
+  const locHint = done && !card.multi
     ? null
     : loc.state === "denied"
       ? `${LOCATION_REQUIRED} ${isIos() ? "On iPhone: Settings → Privacy & Security → Location Services → Safari Websites (or this app) → While Using." : "On Android: tap the lock icon by the address, or Settings → Apps → Chrome → Permissions → Location → Allow."}`
@@ -325,8 +332,20 @@ export function CheckInCard({ card, userId }: { card: TodayCard; userId: string 
               <p className="text-[0.7rem] font-bold uppercase tracking-[0.12em] text-gray-500">Time worked</p>
               <p className="att-timer">{formatClockDuration(workedMs / 1000)}</p>
             </div>
-            {checkIn && <Line label="Check In" value={istClock12(checkIn)} />}
-            {checkOut && <Line label="Check Out" value={istClock12(checkOut)} />}
+            {sessions.length > 1 ? (
+              <ol className="flex flex-col gap-0.5" aria-label="Today's sessions">
+                {sessions.map((x, i) => (
+                  <li key={x.in}>
+                    <Line label={`Session ${i + 1}`} value={`${istClock12(x.in)} – ${x.out ? istClock12(x.out) : showOut && i === sessions.length - 1 ? istClock12(new Date(local!.at).toISOString()) : "now"}`} />
+                  </li>
+                ))}
+              </ol>
+            ) : (
+              <>
+                {checkIn && <Line label="Check In" value={istClock12(checkIn)} />}
+                {checkOut && <Line label="Check Out" value={istClock12(checkOut)} />}
+              </>
+            )}
             {server?.checkOut && server.hoursWorked != null && <p className="text-xs text-gray-500">{formatHours(server.hoursWorked)} recorded</p>}
             {server?.place && (
               <p className="flex flex-wrap items-center gap-1.5" data-testid="checkin-place">
@@ -351,6 +370,14 @@ export function CheckInCard({ card, userId }: { card: TodayCard; userId: string 
             <span className="att-queued">
               <CloudOff size={18} aria-hidden /> {queued.kind === "in" ? "Check-in" : "Check-out"} saved: sent when you are back online
             </span>
+          ) : done && card.multi && !onLeave ? (
+            // Checked out, and several sessions a day are on: check in again (out for a meeting, back later).
+            <>
+              <button type="button" onClick={() => punch("in")} disabled={busy} className="att-btn-in">
+                <LogIn size={18} aria-hidden /> {label("Check In again")}
+              </button>
+              <p className="text-center text-xs text-gray-500 lg:text-right">Checked out. Back at work? Check in again; today&apos;s hours add up.</p>
+            </>
           ) : done ? (
             <span className="inline-flex items-center justify-center gap-2 rounded-xl bg-[var(--att-primary-tint)] px-5 py-3 text-sm font-bold text-[var(--att-primary-2)]">
               <CheckCircle2 size={18} aria-hidden /> Done for today

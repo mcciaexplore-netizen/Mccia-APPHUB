@@ -421,6 +421,13 @@
       "when": 1796371270704,
       "tag": "0059_design_ticket_close",
       "breakpoints": true
+    },
+    {
+      "idx": 60,
+      "version": "7",
+      "when": 1796385941555,
+      "tag": "0060_attendance_sessions",
+      "breakpoints": true
     }
   ]
 }

@@ -45,6 +45,7 @@ const T = await import("../src/db/attendance-schema");
 const host = await import("../src/lib/attendance/host-adapter");
 const cfg = await import("../src/lib/attendance/config");
 const CI = await import("../src/lib/attendance/checkin");
+const SS = await import("../src/lib/attendance/sessions");
 const LV = await import("../src/lib/attendance/leave");
 const RQ = await import("../src/lib/attendance/requests");
 const AP = await import("../src/lib/attendance/approvals");
@@ -158,7 +159,6 @@ try {
   check("check-in: from anywhere: 2.3 km away is allowed, tagged remote with coordinates, accuracy and distance", rr?.checkInPlace === "remote" && rr.checkInMethod === "gps" && rr.checkInDistanceM === 2297 && rr.checkInLat === away.lat && rr.checkInAccuracyM === 12 && /remotely \(2\.3 km from the office\)/.test(remoteMsg.message), { rr, remoteMsg });
   check("check-in: late is judged the same remotely as in the office (Rhea remote and Asha on the office network, moments apart)", rr?.isLate === rec?.isLate, { remote: rr?.isLate, office: rec?.isLate });
   check("card: the remote check-in shows remote with its distance", (await CI.todayCard(rhea.id)).record?.place === "remote");
-  check("check-out: refused before the shift's 7.5 hours are worked (when today is a working day)", kindToday !== "working" || (await refused(() => CI.checkOut(ben.id, { ip: OFFICE_IP, position: null }), /once you have worked 7h 30m/)) === true);
   check("check-out: the card says 7.5 hours are required (0 on extra work)", card.requiredHours === (kindToday === "working" ? 7.5 : 0), card.requiredHours);
   if (kindToday === "working") {
     const { id: earlyId } = await RQ.applyEarlyDeparture(B, { reason: "doctor's appointment" });
@@ -174,6 +174,37 @@ try {
   const [bo] = await db.select().from(T.attendance).where(and(eq(T.attendance.userId, ben.id), eq(T.attendance.date, today)));
   check("check-out: on the office network without a position is in office (ip); its place is stored", bo?.checkOutPlace === "in_office" && bo.checkOutMethod === "ip" && bo.checkOutLat === null, bo);
   check("check-out: a second check-out is refused", (await refused(() => CI.checkOut(ben.id, { ip: OFFICE_IP, position: null }), /already checked out/)) === true);
+
+  // ── Several sessions a day (migration 0060), or one a day before it ──────
+  const multi = await SS.sessionsReady();
+  check(`sessions: att_sessions ${multi ? "exists: several check-ins a day" : "does not exist: one check-in a day"} (the card says so)`, card2.multi === multi && card2.sessions.length === 1, { multi, card2 });
+  if (!multi) {
+    check("sessions off: checking in again after a check-out is refused, as before", (await refused(() => CI.checkIn(ben.id, { ip: OFFICE_IP, position: null }), /already checked in today/)) === true);
+  } else {
+    const hoursFirst = Number(bo!.hoursWorked);
+    await new Promise((r) => setTimeout(r, 1200));
+    const again = await CI.checkIn(ben.id, { ip: OFFICE_IP, position: null });
+    const card3 = await CI.todayCard(ben.id);
+    check("sessions: checking in again after a check-out works; the day reopens (no check-out), two sessions, the second open", /Checked in again/.test(again.message) && !card3.record?.checkOut && card3.sessions.length === 2 && card3.sessions[1].out === null && !!card3.openSince, card3);
+    check("sessions: the first check-in time stays the day's check-in", card3.record?.checkIn === card2.record?.checkIn);
+    check("sessions: checking in while checked in is refused", (await refused(() => CI.checkIn(ben.id, { ip: OFFICE_IP, position: null }), /already checked in/)) === true);
+    check("sessions: the card's finished time is the first session's", Math.abs(card3.closedWorkedMs - (Date.parse(card2.sessions[0].out!) - Date.parse(card2.sessions[0].in))) < 5, { closed: card3.closedWorkedMs });
+    await new Promise((r) => setTimeout(r, 1200));
+    await CI.checkOut(ben.id, { ip: OFFICE_IP, position: null });
+    const card4 = await CI.todayCard(ben.id);
+    const sess = await db.select().from(T.attSessions).where(eq(T.attSessions.attendanceId, bo!.id));
+    const sumMs = sess.reduce((n, x) => n + (+x.checkOutTime! - +x.checkInTime), 0);
+    const [bo2] = await db.select().from(T.attendance).where(eq(T.attendance.id, bo!.id));
+    check("sessions: after the second check-out, two closed sessions; the day's check-out is the last one", sess.length === 2 && sess.every((x) => !!x.checkOutTime) && +bo2.checkOutTime! === +sess.sort((a, b) => +a.checkInTime - +b.checkInTime)[1].checkOutTime!, sess);
+    check("sessions: the day's hours are the sum of the sessions (not first check-in to last check-out)", Math.abs(Number(bo2.hoursWorked) - Math.round((sumMs / 3_600_000) * 100) / 100) < 0.011 && card4.closedWorkedMs === sumMs, { hours: bo2.hoursWorked, sumMs, hoursFirst });
+    check("sessions: the break between sessions is not counted", +bo2.checkOutTime! - +bo2.checkInTime! > sumMs, { span: +bo2.checkOutTime! - +bo2.checkInTime!, sumMs });
+    // A day checked in before att_sessions existed has no session rows: its check-out makes its single session, then closes it.
+    await db.delete(T.attSessions).where(eq(T.attSessions.userId, rhea.id));
+    await CI.checkOut(rhea.id, { ip: "8.8.8.8", position: away });
+    const rs = await db.select().from(T.attSessions).where(eq(T.attSessions.userId, rhea.id));
+    check("sessions: a day from before the table gets its one session at check-out (from the day's own check-in), closed", rs.length === 1 && !!rs[0].checkOutTime && +rs[0].checkInTime === +rr!.checkInTime!, rs);
+    check("sessions: a check-out with no session row open is still refused twice", (await refused(() => CI.checkOut(rhea.id, { ip: "8.8.8.8", position: away }), /already checked out/)) === true);
+  }
   const board = await OV.todayBoard();
   check("today board: Asha and Ben in office; Manju not in yet on a working day (off otherwise)", board.inOffice.some((p) => p.id === asha.id) && board.inOffice.some((p) => p.id === ben.id) && (kindToday === "working" ? board.notIn : board.off).some((p) => p.id === mgr.id));
   const rb = board.remote.find((p) => p.id === rhea.id);
