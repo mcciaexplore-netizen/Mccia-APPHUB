@@ -344,6 +344,7 @@ const importRows = z.array(z.object({
   row: z.number().int().min(1).max(100000),
   name: z.string().max(300), email: z.string().max(300), branch: z.string().max(200), team: z.string().max(200),
   manager: z.string().max(300), role: z.string().max(100), applications: z.string().max(2000), designation: z.string().max(300),
+  phone: z.string().max(40).optional(),
 })).min(1).max(2000);
 const policy = z.object({ existing: z.enum(["skip", "update"]) });
 

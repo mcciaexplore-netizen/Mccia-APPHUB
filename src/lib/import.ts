@@ -32,7 +32,7 @@ export type ImportPolicy = { existing: "skip" | "update" };
 
 type Plan = {
   row: ImportRow; email: string; name: string; role: Extract<Role, "member" | "dept_lead">; branchId: string | null; teamId: string | null;
-  managerId: string | null; managerEmail: string | null; managerRow: number | null; designation: string | null; appIds: string[]; existingId: string | null;
+  managerId: string | null; managerEmail: string | null; managerRow: number | null; designation: string | null; phone: string | null; appIds: string[]; existingId: string | null;
   action: RowAction;
 };
 
@@ -189,18 +189,27 @@ async function analyse(rows: ImportRow[], policy: ImportPolicy, actor: Actor) {
       else need("Application", token, catalog.map((a) => a.name));
     }
 
+    // Phone (optional): digits, with an optional leading +; spaces, dashes and brackets are dropped. Anything else is left empty.
+    let phone: string | null = null;
+    const rawPhone = (raw.phone ?? "").trim();
+    if (rawPhone) {
+      const cleaned = rawPhone.replace(/[\s\-().]/g, "").replace(/\.0+$/, "");
+      if (/^\+?\d{7,15}$/.test(cleaned)) phone = cleaned;
+      else warnings.push(`Phone "${rawPhone}" could not be read, so it was left empty.`);
+    }
+
     const existing = email ? userByEmail.get(email) : undefined;
     let action: RowAction = "create";
     // An Admin may only touch plain users: a row naming the Support Admin, the Super Admin or another Admin is refused.
     if (existing && policy.existing === "update" && !canUpdateByImport(actor, existing)) errors.push("You cannot change that person's account.");
     if (existing) {
       if (policy.existing === "skip") { action = "skip"; check.status = "exists"; warnings.push("This person already has an account. Nothing will change."); }
-      else { action = "update"; warnings.push("This person already has an account. Their branch, team, manager and designation will be updated, and the applications added. Role, password and status are never changed."); }
+      else { action = "update"; warnings.push("This person already has an account. Their branch, team, manager, designation and phone will be updated, and the applications added. Role, password and status are never changed."); }
     }
     check.action = errors.length ? "none" : action;
     if (errors.length) check.status = suggestions.length ? "needs_correction" : "invalid";
     plans.set(raw.row, {
-      row: raw, email, name, role: role ?? "member", branchId, teamId, managerId, managerEmail, managerRow, designation: raw.designation.trim() || null,
+      row: raw, email, name, role: role ?? "member", branchId, teamId, managerId, managerEmail, managerRow, designation: raw.designation.trim() || null, phone,
       appIds: [...new Set(appIds)], existingId: existing?.id ?? null, action: check.action,
     });
   }
@@ -310,6 +319,7 @@ export async function commitBatch(actor: Actor & { name: string }, rows: ImportR
         if (p.teamId) set.teamId = p.teamId;
         if (managerId) set.reportingManagerId = managerId;
         if (p.designation) set.designation = p.designation;
+        if (p.phone) set.phone = p.phone;
         if (Object.keys(set).length) await db.update(users).set(set).where(eq(users.id, p.existingId));
         let added = 0;
         if (p.appIds.length) added = (await applyAccess(actor, { userIds: [p.existingId], appIds: p.appIds, mode: "add", source: "import" })).changed.reduce((k, ch) => k + ch.added.length, 0);
@@ -324,6 +334,7 @@ export async function commitBatch(actor: Actor & { name: string }, rows: ImportR
         appIds: p.appIds, passwordHash: token ? await hashPassword(token) : null, mustChangePassword: !!token, inviteTokenHash: token ? hashToken(token) : null, source: "import",
       });
       if (!id) { results.push({ ...base, outcome: "skipped", message: "Already has an account. Not changed.", invitation: "none" }); continue; }
+      if (p.phone) await db.update(users).set({ phone: p.phone }).where(eq(users.id, id));
 
       audit.push({
         action: "user.create", targetType: "user", targetId: id, targetLabel: p.name,
