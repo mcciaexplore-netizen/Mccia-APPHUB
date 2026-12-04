@@ -14,7 +14,10 @@ import {
   deleteAllDataAction,
   removeHolidayAction,
   removeLeaveAction,
+  removeTeammateAction,
   saveCapacityAction,
+  searchTeamCandidatesAction,
+  setTeammateAction,
   saveGeneralAction,
   saveScheduleAction,
   saveSlackAction,
@@ -269,20 +272,51 @@ export function HolidaysPanel({ holidays }: { holidays: { id: string; date: stri
 
 // ── Team: capacity and leave ─────────────────────────────────────────────────
 
-export type TeamRow = { id: string; name: string; email: string; dailyHours: number; leaves: { id: string; startDate: string; endDate: string; note: string | null }[] };
+export type TeamRow = {
+  id: string;
+  name: string;
+  email: string;
+  role: "designer" | "lead";
+  openTickets: number;
+  dailyHours: number;
+  leaves: { id: string; startDate: string; endDate: string; note: string | null }[];
+};
 
-function TeamMember({ m }: { m: TeamRow }) {
+const ROLE_LABEL = { designer: "Designer", lead: "Design lead" } as const;
+
+function TeamMember({ m, me }: { m: TeamRow; me: boolean }) {
   const { busy, save } = useSave();
   const confirm = useConfirm();
   const [hours, setHours] = useState(String(m.dailyHours));
   const [leave, setLeave] = useState({ start: "", end: "", note: "" });
+  const remove = async () => {
+    const open = m.openTickets ? ` ${m.openTickets} open ticket${m.openTickets > 1 ? "s are" : " is"} still assigned to them: reassign ${m.openTickets > 1 ? "them" : "it"} on the board.` : "";
+    if (await confirm({ title: `Remove ${m.name} from the design team?`, message: `They lose Design Admin. Their tickets and history stay as they are.${open}`, confirmLabel: "Remove", danger: true }))
+      save(() => removeTeammateAction(m.id));
+  };
   return (
     <li className="flex flex-col gap-3 px-5 py-4">
       <div className="flex flex-wrap items-center gap-3">
         <span className="min-w-0 flex-1">
-          <span className="block font-semibold text-ink">{m.name}</span>
+          <span className="flex flex-wrap items-center gap-2 font-semibold text-ink">
+            {m.name}
+            {me && <Badge tone="neutral">you</Badge>}
+          </span>
           <span className="block text-xs ds-muted">{m.email}</span>
         </span>
+        <label className="flex items-center gap-2 text-sm">
+          <span className="ds-muted">Role</span>
+          <select
+            className="input !w-auto !py-1.5"
+            value={m.role}
+            disabled={busy || me}
+            title={me ? "Another design lead can change your role." : undefined}
+            onChange={(e) => save(() => setTeammateAction(m.id, e.target.value as TeamRow["role"]))}
+          >
+            <option value="designer">{ROLE_LABEL.designer}</option>
+            <option value="lead">{ROLE_LABEL.lead}</option>
+          </select>
+        </label>
         <label className="flex items-center gap-2 text-sm">
           <span className="ds-muted">Hours a day</span>
           <input className="input !w-20 !py-1.5" type="number" min={0} max={16} step={0.5} value={hours} onChange={(e) => setHours(e.target.value)} />
@@ -290,6 +324,11 @@ function TeamMember({ m }: { m: TeamRow }) {
         <button type="button" className="btn btn-ghost btn-sm" disabled={busy || Number(hours) === m.dailyHours} onClick={() => save(() => saveCapacityAction(m.id, Number(hours)))}>
           Save
         </button>
+        {!me && (
+          <button type="button" className="btn btn-sm ds-btn-outline-red" disabled={busy} onClick={remove} aria-label={`Remove ${m.name} from the design team`}>
+            <Trash2 size={14} /> Remove
+          </button>
+        )}
       </div>
       <div className="flex flex-col gap-2 pl-0 sm:pl-4">
         {m.leaves.length > 0 && (
@@ -341,16 +380,92 @@ function TeamMember({ m }: { m: TeamRow }) {
   );
 }
 
-export function TeamPanel({ team }: { team: TeamRow[] }) {
+/** Add a teammate: find an App Hub user by name or email, choose their role, add them (they get Design Admin). */
+function AddTeammate() {
+  const { busy, save } = useSave();
+  const [q, setQ] = useState("");
+  const [found, setFound] = useState<{ id: string; name: string; email: string }[] | null>(null);
+  const [role, setRole] = useState<TeamRow["role"]>("designer");
+  const [searching, startSearch] = useTransition();
+  const search = (text: string) =>
+    startSearch(async () => {
+      if (text.trim().length < 2) return setFound(null);
+      const r = await searchTeamCandidatesAction(text);
+      setFound(r.ok ? r.data : []);
+    });
   return (
-    <Card title="Team capacity and leave" pad={false}>
-      <p className="px-5 pt-4 text-sm ds-muted">Hours a day each designer can design, and their leave. Used by the workload grid and auto-assignment.</p>
+    <div className="flex flex-col gap-3 border-b border-[var(--ds-line)] px-5 py-4">
+      <div className="flex flex-wrap items-end gap-3">
+        <label className="flex min-w-[16rem] flex-1 flex-col gap-1.5">
+          <span className="ds-label">Add a teammate</span>
+          <input
+            className="input"
+            value={q}
+            placeholder="Search App Hub users by name or email"
+            onChange={(e) => {
+              setQ(e.target.value);
+              search(e.target.value);
+            }}
+          />
+        </label>
+        <label className="flex flex-col gap-1.5">
+          <span className="ds-label">As</span>
+          <select className="input !w-auto" value={role} onChange={(e) => setRole(e.target.value as TeamRow["role"])}>
+            <option value="designer">{ROLE_LABEL.designer}</option>
+            <option value="lead">{ROLE_LABEL.lead}</option>
+          </select>
+        </label>
+      </div>
+      {searching && <p className="text-xs ds-muted">Searching…</p>}
+      {found && !searching && (
+        found.length === 0 ? (
+          <p className="text-xs ds-muted">No one found who is not on the team already. New people are added in the App Hub first (People → Add or Bulk add).</p>
+        ) : (
+          <ul className="flex flex-col divide-y divide-[var(--ds-line)] rounded-lg border border-[var(--ds-line)]">
+            {found.map((p) => (
+              <li key={p.id} className="flex flex-wrap items-center gap-3 px-3 py-2">
+                <span className="min-w-0 flex-1 text-sm">
+                  <span className="font-semibold text-ink">{p.name}</span> <span className="ds-muted">· {p.email}</span>
+                </span>
+                <button
+                  type="button"
+                  className="btn btn-sm ds-btn-navy"
+                  disabled={busy}
+                  onClick={() =>
+                    save(
+                      () => setTeammateAction(p.id, role),
+                      () => {
+                        setQ("");
+                        setFound(null);
+                      },
+                    )
+                  }
+                >
+                  <Plus size={14} /> Add as {ROLE_LABEL[role].toLowerCase()}
+                </button>
+              </li>
+            ))}
+          </ul>
+        )
+      )}
+    </div>
+  );
+}
+
+export function TeamPanel({ team, me }: { team: TeamRow[]; me: string }) {
+  return (
+    <Card title="Design team" pad={false}>
+      <p className="px-5 pt-4 text-sm ds-muted">
+        Who is on the design team and their role: designers work on tickets; design leads also review requests, assign and manage settings. Hours a day and leave are used by
+        the workload grid and auto-assignment.
+      </p>
+      <AddTeammate />
       {team.length === 0 ? (
-        <p className="px-5 py-6 text-sm ds-muted">No designers yet. Give designers the Design Admin application and add them to its App Staff in Administrator → Applications.</p>
+        <p className="px-5 py-6 text-sm ds-muted">No one on the design team yet. Add a teammate above.</p>
       ) : (
         <ul className="divide-y divide-[var(--ds-line)]">
           {team.map((m) => (
-            <TeamMember key={m.id} m={m} />
+            <TeamMember key={m.id} m={m} me={m.id === me} />
           ))}
         </ul>
       )}

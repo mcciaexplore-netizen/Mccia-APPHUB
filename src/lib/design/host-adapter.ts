@@ -2,7 +2,8 @@ import "server-only";
 import { cache } from "react";
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { db, rowsOf } from "./db";
-import { departments, users, type User } from "@/db/schema";
+import { appAdmins, appStaff, apps, departments, userAppAccess, users, type User } from "@/db/schema";
+import { writeAudit } from "@/lib/audit";
 import { getCurrentUser as hostCurrentUser } from "@/lib/permissions";
 import { notifyUsers } from "@/lib/notifications";
 import { escapeHtml, sendMail as hostSendMail, type MailResult } from "@/lib/mail";
@@ -135,3 +136,90 @@ export async function sendMail(to: string, subject: string, text: string): Promi
 
 /** This site's address, for links in emails. */
 export const siteUrl = () => hostSiteUrl();
+
+// ── The design team: who is on it, and adding / changing / removing people (Design → Settings → Team) ───────────────────────────────
+
+export type TeamRole = "designer" | "lead";
+export type TeamMemberRow = Person & { role: TeamRole };
+
+/** Design Admin's application(s) (URL /design/admin): what being on the team is recorded against. */
+async function designAdminAppIds(): Promise<string[]> {
+  const rows = await db.select({ id: apps.id }).from(apps).where(sql`${apps.url} ~ ${DESIGN_ADMIN_URL_PATTERN} and ${apps.isActive}`);
+  return rows.map((r) => r.id);
+}
+
+/** Everyone on the design team: Design Admin's App Admins (leads) and App Staff (designers) who hold it, by name. */
+export async function listTeamMembers(): Promise<TeamMemberRow[]> {
+  const [designers, leads] = await Promise.all([
+    listDesigners(),
+    db
+      .select({ id: users.id, name: users.name, email: users.email })
+      .from(users)
+      .where(sql`${users.id} in (${appHolders(DESIGN_ADMIN_URL_PATTERN)}) and ${users.id} in (select aa.user_id from app_admins aa join apps a on a.id = aa.app_id where a.url ~ ${DESIGN_ADMIN_URL_PATTERN})`),
+  ]);
+  const out = new Map<string, TeamMemberRow>();
+  for (const p of designers) out.set(p.id, { ...p, role: "designer" });
+  for (const p of leads) out.set(p.id, { ...p, role: "lead" });
+  return [...out.values()].sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** Active hub users matching a name or email, not on the team yet: who can be added (at most 10). */
+export async function searchPeopleForTeam(q: string): Promise<Person[]> {
+  const term = q.trim().slice(0, 80);
+  if (term.length < 2) return [];
+  const on = new Set((await listTeamMembers()).map((m) => m.id));
+  const like = `%${term.replace(/[%_\\]/g, (c) => `\\${c}`)}%`;
+  const rows = await db
+    .select({ id: users.id, name: users.name, email: users.email })
+    .from(users)
+    .where(sql`${users.isActive} and ${users.status} = 'approved' and (${users.name} ilike ${like} or ${users.email} ilike ${like})`)
+    .orderBy(asc(users.name))
+    .limit(20);
+  return rows.filter((r) => !on.has(r.id)).slice(0, 10);
+}
+
+/**
+ * Puts a hub user on the design team as a designer or a lead (giving them Design Admin), changes their role, or (role null) takes them
+ * off (Design Admin, its App Staff and App Admins). Their tickets stay as they are. Done by a design lead; nobody changes their own
+ * place on the team (so a lead cannot lock themselves out). Recorded in the hub's audit log.
+ */
+export async function setTeamRole(actor: Pick<DesignUser, "id" | "name">, userId: string, role: TeamRole | null): Promise<void> {
+  if (userId === actor.id) throw new TeamError("You cannot change your own place on the team. Ask another design lead.");
+  const [person] = await db.select({ id: users.id, name: users.name, isActive: users.isActive, status: users.status }).from(users).where(eq(users.id, userId)).limit(1);
+  if (!person) throw new TeamError("That person was not found.");
+  if (role && (!person.isActive || person.status !== "approved")) throw new TeamError(`${person.name}'s App Hub account is not active.`);
+  const appIds = await designAdminAppIds();
+  if (!appIds.length) throw new TeamError("The Design Admin application was not found in the App Hub.");
+  for (const appId of appIds) {
+    if (role) {
+      await db.insert(userAppAccess).values({ userId, appId, grantedById: actor.id }).onConflictDoNothing();
+      if (role === "lead") {
+        await db.insert(appAdmins).values({ appId, userId, addedById: actor.id }).onConflictDoNothing();
+        await db.delete(appStaff).where(and(eq(appStaff.appId, appId), eq(appStaff.userId, userId)));
+      } else {
+        await db.insert(appStaff).values({ appId, userId, addedById: actor.id }).onConflictDoNothing();
+        await db.delete(appAdmins).where(and(eq(appAdmins.appId, appId), eq(appAdmins.userId, userId)));
+      }
+    } else {
+      await db.delete(appStaff).where(and(eq(appStaff.appId, appId), eq(appStaff.userId, userId)));
+      await db.delete(appAdmins).where(and(eq(appAdmins.appId, appId), eq(appAdmins.userId, userId)));
+      await db.delete(userAppAccess).where(and(eq(userAppAccess.appId, appId), eq(userAppAccess.userId, userId)));
+    }
+  }
+  try {
+    await writeAudit(actor, [
+      {
+        action: role ? "design.team.set" : "design.team.remove",
+        targetType: "user",
+        targetId: userId,
+        targetLabel: person.name,
+        details: { role: role ?? "removed", via: "Design Admin → Settings → Team" },
+      },
+    ]);
+  } catch {
+    // The change stands even if the audit line could not be written.
+  }
+}
+
+/** A team change that cannot be made (shown as is). */
+export class TeamError extends Error {}

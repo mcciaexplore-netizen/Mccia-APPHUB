@@ -16,9 +16,7 @@ import { fromIstInput, toIstInput, useAct } from "./use-act";
 import { OverviewTab } from "./overview-tab";
 import { ProofsTab } from "./proofs-tab";
 import { SourceTab } from "./source-tab";
-import { FigmaTab } from "./figma-tab";
-import { AnnotateTab } from "./annotate-tab";
-import { ClosePanel } from "./close-panel";
+import { ClosePanel, ReticketButton } from "./close-panel";
 import { isClosedState } from "@/lib/design/closing-rules";
 
 const MOVABLE: TicketStatus[] = ["new", "assigned", "in_progress", "waiting_on_requester", "in_review", "delivered", "closed", "closed_without_approval"];
@@ -26,14 +24,12 @@ const TABS = [
   { key: "overview", label: "Overview" },
   { key: "proofs", label: "Proofs & approval" },
   { key: "source", label: "Source files" },
-  { key: "figma", label: "Figma" },
-  { key: "annotate", label: "Annotate" },
 ] as const;
 type TabKey = (typeof TABS)[number]["key"];
 
 export type Viewer = { id: string; lead: boolean };
 
-/** The ticket page: header with the lead's pickers and the status, then five tabs. Everything a designer does on one ticket. */
+/** The ticket page: header with the lead's pickers and the status, then three tabs. Everything a designer does on one ticket. */
 export function TicketView({ d, viewer }: { d: TicketDetail; viewer: Viewer }) {
   const router = useRouter();
   const sp = useSearchParams();
@@ -190,21 +186,23 @@ export function TicketView({ d, viewer }: { d: TicketDetail; viewer: Viewer }) {
         </div>
       </div>
 
-      <div role="tablist" aria-label="Ticket sections" className="ds-tabs self-start">
-        {TABS.map((x) => (
-          <button key={x.key} type="button" role="tab" className="ds-tab" aria-selected={tab === x.key} onClick={() => setTab(x.key)}>
-            {x.label}
-            {x.key === "proofs" && d.proofs.length > 0 && ` (${d.proofs.length})`}
-          </button>
-        ))}
+      <div className="flex flex-wrap items-center gap-3">
+        <div role="tablist" aria-label="Ticket sections" className="ds-tabs self-start">
+          {TABS.map((x) => (
+            <button key={x.key} type="button" role="tab" className="ds-tab" aria-selected={tab === x.key} onClick={() => setTab(x.key)}>
+              {x.label}
+              {x.key === "proofs" && d.proofs.length > 0 && ` (${d.proofs.length})`}
+            </button>
+          ))}
+        </div>
+        {/* Where Figma and Annotate were: on a closed ticket, the lead's Request changes → Re-ticket. */}
+        <ReticketButton d={d} lead={viewer.lead} />
       </div>
 
       <div role="tabpanel">
         {tab === "overview" && <OverviewTab d={d} viewer={viewer} editable={editable} />}
         {tab === "proofs" && <ProofsTab d={d} editable={editable} lead={viewer.lead} />}
         {tab === "source" && <SourceTab d={d} viewer={viewer} />}
-        {tab === "figma" && <FigmaTab d={d} editable={editable} />}
-        {tab === "annotate" && <AnnotateTab d={d} viewer={viewer} />}
       </div>
 
       {asking && (

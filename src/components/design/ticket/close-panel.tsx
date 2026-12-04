@@ -33,12 +33,10 @@ export function ClosePanel({ d, lead }: { d: TicketDetail; lead: boolean }) {
   const [pending, start] = useTransition();
   const [closing, setClosing] = useState<Kind | null>(null);
   const [note, setNote] = useState("");
-  const [reticketing, setReticketing] = useState(false);
 
   const closed = isClosedState(t.closeState);
   // Before migration 0059 is run: no close / re-ticket controls (the page is as it was).
   if (!d.closingEnabled) return null;
-  const nextNumber = d.nextReticket ?? "";
 
   const run = (what: "close" | "reticket" | "review", body: Record<string, unknown>, then: (r: { id?: string }) => void) =>
     start(async () => {
@@ -55,13 +53,8 @@ export function ClosePanel({ d, lead }: { d: TicketDetail; lead: boolean }) {
       )}
 
       {closed && d.closed ? (
-        <ClosedBanner info={d.closed} reticket={t.reticketedAs} reticketHref={(id) => `/design/admin/tickets/${id}`}>
-          {lead && !t.reticketedAs?.open && (
-            <button type="button" className="btn btn-sm ds-btn-navy mt-3" disabled={pending} onClick={() => setReticketing(true)}>
-              <RotateCcw size={15} aria-hidden /> Re-ticket → {nextNumber}
-            </button>
-          )}
-        </ClosedBanner>
+        // Request changes → Re-ticket is in the tab row below (ReticketButton).
+        <ClosedBanner info={d.closed} reticket={t.reticketedAs} reticketHref={(id) => `/design/admin/tickets/${id}`} />
       ) : (
         lead &&
         !NOT_CLOSABLE.includes(t.status) && (
@@ -121,6 +114,34 @@ export function ClosePanel({ d, lead }: { d: TicketDetail; lead: boolean }) {
         </Modal>
       )}
 
+    </>
+  );
+}
+
+/**
+ * Request changes → Re-ticket, for a design lead on a closed ticket (in the ticket page's tab row): makes DF-0008R (or R2 ...) linked to
+ * this one, asks the requester to add the new requirements, and opens it. Shown only while there is no open re-ticket already.
+ */
+export function ReticketButton({ d, lead }: { d: TicketDetail; lead: boolean }) {
+  const t = d.card;
+  const router = useRouter();
+  const toast = useToast();
+  const [pending, start] = useTransition();
+  const [reticketing, setReticketing] = useState(false);
+  if (!lead || !d.closingEnabled || !isClosedState(t.closeState) || t.reticketedAs?.open || !d.nextReticket) return null;
+  const nextNumber = d.nextReticket;
+  const run = (what: "reticket", body: Record<string, unknown>, then: (r: { id?: string }) => void) =>
+    start(async () => {
+      const r = await post(t.id, what, body);
+      if (!r.ok) return void toast.error(r.error);
+      if (r.message) toast.success(r.message);
+      then(r);
+    });
+  return (
+    <>
+      <button type="button" className="btn btn-sm ds-btn-navy" disabled={pending} onClick={() => setReticketing(true)}>
+        <RotateCcw size={15} aria-hidden /> Request changes → Re-ticket {nextNumber}
+      </button>
       {reticketing && (
         <Modal title={`Re-ticket ${t.number}?`} onClose={() => setReticketing(false)}>
           <p className="text-sm text-ink">
@@ -151,4 +172,3 @@ export function ClosePanel({ d, lead }: { d: TicketDetail; lead: boolean }) {
     </>
   );
 }
-
