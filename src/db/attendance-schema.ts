@@ -219,8 +219,8 @@ export const wfhRequests = pgTable(
 );
 
 /**
- * Leaving before the shift's hours are worked. Check-out is refused until the full hours are in (checkin-rules.ts checkoutGate); an approved
- * request for today lifts that. One live request per person per day. Added in migration 0045.
+ * Leaving before the shift's hours are worked (migration 0045). Check-out no longer waits for the hours (it is open at any time), so new
+ * requests are not asked for; the table keeps the earlier ones. One live request per person per day.
  */
 export const earlyDepartures = pgTable(
   "att_early_departures",

@@ -5,11 +5,11 @@ import { attendance, earlyDepartures, type AttendanceRow } from "@/db/attendance
 import { AttError } from "./dal";
 import { getSettings, profileOf, type ShiftRules } from "./config";
 import { loadDays, recordOf, viewOf } from "./days";
-import { checkoutGate, computeDay, decideCheckIn, decideCheckOut, expectedWindow, formatDistance, formatWait, isLate, placeOfPunch, validPosition, type PlaceTag, type Position } from "./checkin-rules";
+import { computeDay, decideCheckIn, decideCheckOut, expectedWindow, formatDistance, isLate, placeOfPunch, validPosition, type PlaceTag, type Position } from "./checkin-rules";
 import { areaAt } from "./area";
 import { approverName } from "./people";
 import { dayKind, type DayKind } from "./calendar";
-import { formatHours, istDay, istMinutes } from "./time";
+import { istDay, istMinutes } from "./time";
 
 /**
  * Checking in and out (rules in checkin-rules.ts). The unique (user, day) index makes a second check-in impossible even when two taps race;
@@ -117,7 +117,7 @@ export async function checkIn(userId: string, input: { ip: string | null; positi
   const [f, settings] = await Promise.all([todayFacts(userId), getSettings()]);
   const position = cleanPosition(input.position);
   const kind = dayKind(f.today, f.data.cal);
-  const d = decideCheckIn({ nowMin: istMinutes(), alreadyCheckedIn: !!f.record?.checkInTime, leaveToday: f.view.leave?.half ?? null, kind, wfhApproved: f.view.wfh, ip: input.ip, position, settings });
+  const d = decideCheckIn({ alreadyCheckedIn: !!f.record?.checkInTime, leaveToday: f.view.leave?.half ?? null, kind, wfhApproved: f.view.wfh, ip: input.ip, position, settings });
   if (!d.ok) throw new AttError(d.error);
   const now = new Date();
   const s = f.profile.shift;
@@ -158,9 +158,7 @@ export async function checkOut(userId: string, input: { ip: string | null; posit
   const d = decideCheckOut({ checkedIn: !!r?.checkInTime, checkedOut: !!r?.checkOutTime, ip: input.ip, position, settings });
   if (!d.ok || !r?.checkInTime) throw new AttError(d.ok ? "You have not checked in today." : d.error);
   const now = new Date();
-  const gate = checkoutGate({ workedMs: +now - +r.checkInTime, requiredHours: required(f), isExtraWork: r.isExtraWork, earlyApproved: (await earlyToday(userId, f.today))?.status === "approved" });
-  if (!gate.allowed)
-    throw new AttError(`You can check out once you have worked ${formatHours(gate.requiredHours)} (in ${formatWait(gate.remainingMs)}). To leave earlier, ask your manager to approve an early check-out.`);
+  // No minimum hours: check-out is taken whenever it is made (a short day is marked early out / half day by computeDay).
   const area = d.place === "remote" && position ? await areaAt(position.lat, position.lng) : null;
   const fig = computeDay({
     workedMs: +now - +r.checkInTime,

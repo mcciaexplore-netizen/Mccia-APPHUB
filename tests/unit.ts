@@ -633,7 +633,7 @@ const designRoutes = allRouteFiles.filter((f) => f.startsWith("api/design/"));
 const DESIGN_TOKEN_ROUTES = ["api/design/public/review/[token]/file/route.ts"];
 eq(`guards: every one of the ${designRoutes.length} DesignDesk route files checks who is asking (the review-link file: its token)`, designRoutes.filter((f) => {
   const src = readFileSync(new URL(f, appDir), "utf8");
-  return DESIGN_TOKEN_ROUTES.includes(f) ? !/reviewFileByToken\(/.test(src) : !/\bassert(Requester|Team|Lead|SuperAdmin)\(/.test(src);
+  return DESIGN_TOKEN_ROUTES.includes(f) ? !/reviewFileByToken\(/.test(src) : !/\bassert(Requester|Team|Lead|SuperAdmin|RequesterOrTeam)\(/.test(src);
 }), []);
 // Every handler an Inventory route file exports is wrapped in the Inventory guard's route() (sign-in, roles, same-site writes, clean errors).
 const inventoryRoutes = allRouteFiles.filter((f) => /^api\/inventory\//.test(f));

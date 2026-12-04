@@ -121,7 +121,8 @@ export function attendanceUnit(eq: Eq): void {
   eq("att checkin: GPS within the radius is preferred over the network (gps)", ci({ ip: "203.0.113.10", position: near }).ok && (ci({ ip: "203.0.113.10", position: near }) as { method: string }).method, "gps");
   eq("att checkin: remote with WFH approved is WFH; in office with WFH approved is not", [ci({ position: far2k, wfhApproved: true }), ci({ position: near, wfhApproved: true })].map((d) => d.ok && d.isWfh), [true, false]);
   eq("att checkin: an invalid position counts as none", ci({ position: { lat: 200, lng: 0 } }).ok, false);
-  eq("att checkin: refused before 8:00 AM (1:29 AM, 7:59 AM), open from 8:00 AM", [ci({ nowMin: 89 }).ok, ci({ nowMin: 479 }).ok, ci({ nowMin: 480, position: { lat: office.lat, lng: office.lng, accuracy: 10 } }).ok, (ci({ nowMin: 89 }) as { error: string }).error], [false, false, true, C.CHECKIN_TOO_EARLY]);
+  // There is no time limit any more: the decision takes no clock at all, so a check-in at 1:29 AM is decided exactly like one at 10:00.
+  eq("att checkin: no time limit: a check-in at the office is taken at any hour", ci({ position: { lat: office.lat, lng: office.lng, accuracy: 10 } }).ok, true);
   eq("att checkin: the radius comes from Settings (400 m makes 350 m in office)", (C.decideCheckIn({ alreadyCheckedIn: false, leaveToday: null, kind: "working", wfhApproved: false, ip: null, position: far, settings: { ...s, office: { ...s.office, radiusM: 400 } } }) as { place: string }).place, "in_office");
   eq("att checkin: a holiday or weekly off is extra work", [ci({ kind: "holiday", position: near }), ci({ kind: "weekly_off", ip: "203.0.113.10" })].map((d) => d.ok && d.isExtraWork), [true, true]);
   eq("att checkin: cannot check in twice", ci({ alreadyCheckedIn: true, position: near }).ok, false);
@@ -144,10 +145,7 @@ export function attendanceUnit(eq: Eq): void {
   eq("att checkin: with first-half leave, 14:00–17:30 is a full (half) day, not late", fig({ workedMs: 3.5 * 3_600_000, checkInMin: 840, halfLeave: "first" }), { hoursWorked: 3.5, deficitHours: 0.5, excessHours: 0, isLate: false, isEarlyOut: false, status: "half_day" });
   eq("att checkin: extra work: every hour is excess, never late or early", fig({ workedMs: 3 * 3_600_000, checkInMin: 700, checkOutMin: 880, isExtraWork: true }), { hoursWorked: 3, deficitHours: 0, excessHours: 3, isLate: false, isEarlyOut: false, status: "present" });
 
-  const gate = (workedH: number, o: Partial<Parameters<typeof C.checkoutGate>[0]> = {}) => C.checkoutGate({ workedMs: workedH * 3_600_000, requiredHours: 7.5, isExtraWork: false, earlyApproved: false, ...o });
-  eq("att checkout gate: closed until 7.5 h are worked (3 h 22 m in → opens in 4 h 08 m); open at exactly 7.5 h", [gate(3 + 22 / 60).allowed, C.formatWait(gate(3 + 22 / 60).remainingMs), gate(7.5).allowed, gate(7.5).remainingMs], [false, "4h 8m", true, 0]);
-  eq("att checkout gate: an approved early check-out opens it; extra work has no minimum; half-day leave needs the half-day hours", [gate(2, { earlyApproved: true }).why, gate(1, { isExtraWork: true }).why, gate(4, { requiredHours: 4 }).allowed, gate(3.9, { requiredHours: 4 }).allowed], ["approved_early", "extra_work", true, false]);
-  eq("att checkout gate: the wait is rounded up to the minute", [C.formatWait(1), C.formatWait(60_000), C.formatWait(61_000), C.formatWait(3_600_000)], ["1m", "1m", "2m", "1h 0m"]);
+  eq("att checkout: the wait wording still rounds up to the minute", [C.formatWait(1), C.formatWait(60_000), C.formatWait(61_000), C.formatWait(3_600_000)], ["1m", "1m", "2m", "1h 0m"]);
   eq("att time: 12-hour clock", [T.istClock12(T.istMoment("2026-11-21", 615)), T.istClock12(T.istMoment("2026-11-21", 0)), T.istClock12(T.istMoment("2026-11-21", 12 * 60 + 5)), T.istClock12(T.istMoment("2026-11-21", 17 * 60 + 30))], ["10:15 AM", "12:00 AM", "12:05 PM", "5:30 PM"]);
 
   // ── Leave days and balances ─────────────────────────────────────────────
