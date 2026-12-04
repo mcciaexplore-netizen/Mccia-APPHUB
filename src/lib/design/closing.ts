@@ -83,20 +83,19 @@ export async function nextReticket(parent: Pick<Ticket, "number" | "reticketNumb
 }
 
 /**
- * Re-tickets a closed ticket: a new ticket (DF-0008R, then DF-0008R2 ...) for the same requester and department, accepted (New), with
- * nothing else filled in: the requester is asked (bell and email) to add their new requirements on the request form. The closed ticket
- * stays closed; its history says what it was re-ticketed as.
+ * Re-tickets a closed ticket, by a design lead or by its requester (Request Changes): a new ticket (DF-0008R, then DF-0008R2 ...) for the
+ * same requester and department, accepted (New), with nothing else filled in; the requester adds their new requirements on the request
+ * form. The closed ticket stays closed; its history says what it was re-ticketed as. Whoever comes second gets "DF-0008R already exists".
  */
 export async function reticket(u: SessionUser, id: string): Promise<Ticket> {
-  leadOnly(u);
   const parent = await getTicket(id);
-  if (!parent) throw new DesignError("That ticket was not found.");
+  // A design lead, or the person who asked for the design (their own tickets only; anyone else gets "not found").
+  const byRequester = !u.lead;
+  if (!parent || (byRequester && parent.requesterId !== u.id)) throw new DesignError("That ticket was not found.");
   if (!isClosedState(closeState(parent.status, parent.statusDetail))) throw new DesignError("Only a closed ticket can be re-ticketed. Close it first.");
-  const open = (await reticketsOf([id])).get(id);
-  if (open) {
-    const [child] = await db.select({ status: tickets.status, detail: tickets.statusDetail }).from(tickets).where(eq(tickets.id, open.id)).limit(1);
-    if (child && !isClosedState(closeState(child.status, child.detail))) throw new DesignError(`${parent.number} was already re-ticketed as ${open.number}, which is still open.`);
-  }
+  // Re-ticketed already (the lead and the requester at the same time, or twice): the second one is told, nothing new is made.
+  const latest = (await reticketsOf([id])).get(id);
+  if (latest?.open) throw new DesignError(`${latest.number} already exists.`);
   const { n, number } = await nextReticket(parent);
   const title = `${RETICKET_PREFIX}${parent.title.replace(RETICKET_PREFIX, "")}`.slice(0, 200);
   let made: Ticket | undefined;
@@ -123,12 +122,15 @@ export async function reticket(u: SessionUser, id: string): Promise<Ticket> {
       .returning();
   } catch (e) {
     const code = (e as { code?: string; cause?: { code?: string } })?.code ?? (e as { cause?: { code?: string } })?.cause?.code;
-    if (code === "23505" || /duplicate key|unique/i.test(String(e))) throw new DesignError(`${number} already exists. Refresh the page and try again.`);
+    if (code === "23505" || /duplicate key|unique/i.test(String(e))) throw new DesignError(`${number} already exists.`);
     throw e;
   }
-  await audit(made.id, u.id, "Created", { via: "re-ticket", from: parent.number });
-  await audit(parent.id, u.id, `Re-ticketed as ${made.number}`, { reticket: made.number });
-  await notice.reticketed(parent, made);
+  await audit(made.id, u.id, "Created", { via: byRequester ? "re-ticket by the requester (changes requested)" : "re-ticket", from: parent.number });
+  await audit(parent.id, u.id, `Re-ticketed as ${made.number}`, { reticket: made.number, by: byRequester ? "requester" : "design lead" });
+  // The requester asked for changes: Design Admin is told (they add the requirements themselves next). A lead re-ticketed: the requester
+  // is asked to add their new requirements.
+  if (byRequester) await notice.reticketedByRequester(parent, made, u.name);
+  else await notice.reticketed(parent, made);
   return made;
 }
 

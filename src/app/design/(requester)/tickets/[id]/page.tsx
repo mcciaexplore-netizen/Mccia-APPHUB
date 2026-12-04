@@ -8,6 +8,7 @@ import { requesterTicket } from "@/lib/design/requester-queries";
 import { isImage } from "@/lib/design/file-types";
 import { timeLeft, FINISHED_STATUSES } from "@/lib/design/rules";
 import { ClosedBanner } from "@/components/design/closed-banner";
+import { RequestReticket } from "@/components/design/requester/request-reticket";
 
 export const metadata = { title: "My request · Design Team Forms" };
 
@@ -37,6 +38,11 @@ export default async function RequesterTicketPage({ params }: { params: Promise<
       <Link href="/design/my-requests" className="inline-flex items-center gap-1.5 self-start text-sm font-semibold text-[var(--ds-navy)] hover:underline">
         <ArrowLeft size={15} /> My requests
       </Link>
+      {r.reticketOf && (
+        <Link href={`/design/tickets/${r.reticketOf.id}`} className="-mt-3 inline-flex items-center gap-1.5 self-start text-sm font-semibold text-[var(--ds-navy)] hover:underline">
+          <ArrowLeft size={15} aria-hidden /> Back to original ticket {r.reticketOf.number}
+        </Link>
+      )}
 
       <section className="ds-card px-5 py-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
@@ -72,7 +78,7 @@ export default async function RequesterTicketPage({ params }: { params: Promise<
         {r.status === "superseded" && <p className="mt-3 text-sm ds-muted">You asked for changes: the design team is working on the next version.</p>}
         {r.closed && (
           <ClosedBanner info={r.closed} reticket={r.reticketedAs} reticketHref={(tid) => `/design/tickets/${tid}`}>
-            {!r.reticketedAs && <p className="mt-2 ds-muted">Changes needed? Contact the Design Team.</p>}
+            {r.nextReticket && <RequestReticket ticketId={r.id} number={r.number} next={r.nextReticket} />}
           </ClosedBanner>
         )}
         {r.awaitingRequirements && !r.closed && (

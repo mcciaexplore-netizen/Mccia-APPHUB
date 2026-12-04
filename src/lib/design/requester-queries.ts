@@ -9,7 +9,8 @@ import { progressOf } from "./public";
 import { getTicket, listTickets, ticketForRequester, toCards, type TicketCard } from "./tickets";
 import { closedInfo } from "./detail";
 import { peopleByIds } from "./host-adapter";
-import type { ClosedInfo } from "./closing-rules";
+import { isClosedState, type ClosedInfo } from "./closing-rules";
+import { nextReticket } from "./closing";
 
 /**
  * My Requests and the requester's ticket page: the person's own requests, each with the proof waiting for them, the approved design and
@@ -75,6 +76,8 @@ export type RequesterTicket = MyRequest & {
   history: { at: string; text: string }[];
   /** Who closed it, when and why (closed requests only). */
   closed: ClosedInfo | null;
+  /** The number a re-ticket would get (Request Changes → Re-ticket); null unless it is closed with no open re-ticket. */
+  nextReticket: string | null;
 };
 
 /** One of the person's own requests, for /design/tickets/[id]. Throws (not found) for anyone else's. */
@@ -93,5 +96,6 @@ export async function requesterTicket(u: SessionUser, id: string): Promise<Reque
     steps: progress.steps,
     history: progress.history,
     closed: closedInfo(t, r.closeState, t.closedBy ? ((await peopleByIds([t.closedBy])).get(t.closedBy)?.name ?? "The design team") : null),
+    nextReticket: isClosedState(r.closeState) && !r.reticketedAs?.open ? (await nextReticket(t)).number : null,
   };
 }

@@ -1,9 +1,8 @@
 "use client";
 
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
-import { CheckCheck, Link2, RotateCcw, XCircle } from "lucide-react";
+import { CheckCheck, RotateCcw, XCircle } from "lucide-react";
 import { Modal } from "@/components/Modal";
 import { useToast } from "@/components/Toast";
 import type { TicketDetail } from "@/lib/design/detail";
@@ -49,22 +48,13 @@ export function ClosePanel({ d, lead }: { d: TicketDetail; lead: boolean }) {
 
   return (
     <>
-      {t.reticketOf && (
-        <p className="mt-3 flex flex-wrap items-center gap-1.5 text-sm">
-          <Link2 size={15} className="text-[var(--ds-navy)]" aria-hidden />
-          <span className="ds-muted">Re-ticket of</span>
-          <Link href={`/design/admin/tickets/${t.reticketOf.id}`} className="font-semibold text-[var(--ds-navy)] hover:underline">
-            {t.reticketOf.number}
-          </Link>
-        </p>
-      )}
       {t.awaitingRequirements && !closed && (
         <p className="mt-3 rounded-lg bg-[var(--ds-amber-tint)] px-3 py-2 text-sm text-[#92400e]">Waiting for the requester to add their new requirements (they have been sent a link to the request form).</p>
       )}
 
       {closed && d.closed ? (
         <ClosedBanner info={d.closed} reticket={t.reticketedAs} reticketHref={(id) => `/design/admin/tickets/${id}`}>
-          {lead && (
+          {lead && !t.reticketedAs?.open && (
             <button type="button" className="btn btn-sm ds-btn-navy mt-3" disabled={pending} onClick={() => setReticketing(true)}>
               <RotateCcw size={15} aria-hidden /> Re-ticket → {nextNumber}
             </button>

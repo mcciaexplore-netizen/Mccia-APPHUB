@@ -191,7 +191,7 @@ export async function closedByTeam(t: T & { requesterId: string }, withReview: b
   await tellRequester(
     t,
     `Your design request ${t.number} has been closed`,
-    `Your design request "${t.title}" (${t.number}) has been closed by the design team (${withReview ? "closed with review" : "closed without review"}).${note ? `\n\nNote: ${note}` : ""}\n\nChanges needed? Contact the Design Team.`,
+    `Your design request "${t.title}" (${t.number}) has been closed by the design team (${withReview ? "closed with review" : "closed without review"}).${note ? `\n\nNote: ${note}` : ""}\n\nChanges needed? Open the request and use Request Changes → Re-ticket:\n${siteUrl()}/design/tickets/${t.id}`,
     `closed:${t.id}`,
     `/design/tickets/${t.id}`,
   );
@@ -212,4 +212,16 @@ export async function reticketed(parent: T & { requesterId: string }, next: T) {
 /** The requester filled in a re-ticket: the leads hear about it like a new request (it is already accepted). */
 export async function reticketFilled(t: T, requesterName: string, summary: string) {
   await tellTeam(await listLeads(), t, `New requirements on re-ticket ${t.number} from ${requesterName}`, `${t.title}\n\n${summary}`, `reticket-filled:${t.id}`);
+}
+
+/** The requester re-ticketed their closed request to ask for changes (Request Changes → Re-ticket): every design lead is told. */
+export async function reticketedByRequester(parent: T & { requesterId: string }, next: T, requesterName: string) {
+  await tellTeam(
+    await listLeads(),
+    next,
+    `${requesterName} requested changes: ${parent.number} re-ticketed as ${next.number}`,
+    `${requesterName} re-ticketed their closed request "${parent.title}" (${parent.number}) as ${next.number} to request changes. They are adding their new requirements on the request form.`,
+    `reticket-by-requester:${next.id}`,
+  );
+  await postSlack("escalate", `:repeat: ${slackSafe(requesterName)} re-ticketed ${slackSafe(ref(parent))} as ${slackSafe(next.number)} to request changes`);
 }

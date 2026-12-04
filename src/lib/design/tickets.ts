@@ -32,7 +32,7 @@ import * as notice from "./notify";
 import { remainingHours, suggestAssignee, workingDays, HORIZON_DAYS, type CapDesigner, type CapTicket } from "./capacity";
 import { ACTIVE_STATUSES, FINISHED_STATUSES, PRIORITIES, formatTicketNumber, istDate, STATUS_LABEL } from "./rules";
 import { deliveryDueAt, FORM_GRACE_HOURS, priorityFor } from "./sla";
-import { awaitingRequirements, closeState, type CloseState } from "./closing-rules";
+import { awaitingRequirements, closeState, isClosedState, type CloseState } from "./closing-rules";
 
 /**
  * Tickets: making them from the request form, who may see and change them, the Pending Review decisions, moving them along, and the small
@@ -71,8 +71,8 @@ export type TicketCard = {
   closeState: CloseState;
   /** The closed ticket this re-ticket reopens. */
   reticketOf: { id: string; number: string } | null;
-  /** The newest re-ticket of this (closed) ticket. */
-  reticketedAs: { id: string; number: string } | null;
+  /** The newest re-ticket of this (closed) ticket, and whether it is still open (then no other re-ticket can be made). */
+  reticketedAs: { id: string; number: string; open: boolean } | null;
   /** A re-ticket whose requester has not added the new requirements yet. */
   awaitingRequirements: boolean;
 };
@@ -157,15 +157,17 @@ export async function toCards(rows: Ticket[]): Promise<TicketCard[]> {
 }
 
 /** The re-tickets of these tickets: { parent id → its newest re-ticket }. */
-export async function reticketsOf(ids: string[]): Promise<Map<string, { id: string; number: string }>> {
+export async function reticketsOf(ids: string[]): Promise<Map<string, { id: string; number: string; open: boolean }>> {
   if (!ids.length) return new Map();
   const rows = await db
-    .select({ id: tickets.id, number: tickets.number, parent: tickets.parentTicketId, n: tickets.reticketNumber })
+    .select({ id: tickets.id, number: tickets.number, parent: tickets.parentTicketId, n: tickets.reticketNumber, status: tickets.status, detail: tickets.statusDetail })
     .from(tickets)
     .where(inArray(tickets.parentTicketId, ids));
-  const out = new Map<string, { id: string; number: string; n: number }>();
-  for (const r of rows) if (r.parent && (!out.has(r.parent) || (r.n ?? 0) > out.get(r.parent)!.n)) out.set(r.parent, { id: r.id, number: r.number, n: r.n ?? 0 });
-  return new Map([...out].map(([k, v]) => [k, { id: v.id, number: v.number }]));
+  const out = new Map<string, { id: string; number: string; open: boolean; n: number }>();
+  for (const r of rows)
+    if (r.parent && (!out.has(r.parent) || (r.n ?? 0) > out.get(r.parent)!.n))
+      out.set(r.parent, { id: r.id, number: r.number, open: !isClosedState(closeState(r.status, r.detail)), n: r.n ?? 0 });
+  return new Map([...out].map(([k, v]) => [k, { id: v.id, number: v.number, open: v.open }]));
 }
 
 export async function getTicket(id: string): Promise<Ticket | null> {
