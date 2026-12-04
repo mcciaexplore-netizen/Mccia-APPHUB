@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { FRAMES, allFrameSources, type FrameSet, type Mouth } from "./frames";
+import { BODY_LAYER, FRAMES, HEAD_LAYER, allFrameSources, headFrameSources, type FrameSet, type Mouth } from "./frames";
 import { dialogueFor } from "./dialogue";
 import { speak, stopSpeaking, warmUpVoices } from "./speech";
 
@@ -14,8 +14,9 @@ import { speak, stopSpeaking, warmUpVoices } from "./speech";
  * Picking another category at any point starts the performance again from `prepare`: the line being spoken is cancelled and every
  * pending step is dropped (each run has a number; a step from an older run does nothing), so animations and voices never overlap.
  *
- * The hook only decides WHICH pre-rendered frame to show (`frame`: a URL, or null for the idle illustration); it never moves, stretches
- * or rotates anything. Frames that are not drawn yet, or fail to load, are skipped (see frames.ts).
+ * The hook decides WHICH pre-rendered frame to show (`frame`: a whole-picture frame, or null for the idle picture; `headFrame`: a turned
+ * head) and the head layer's sideways `tilt`, the one thing done by rotation. Nothing else is moved, stretched or rotated. Frames that are
+ * not drawn yet, or fail to load, are skipped (see frames.ts).
  */
 
 export const CATEGORY_PICKED = "design:category-picked";
@@ -28,7 +29,12 @@ export function announceCategoryPicked(name: string) {
 
 export type MascotState = "idle" | "lookLeft" | "lookRight" | "prepare" | "shouting" | "recovery";
 
-const LOOK_EVERY_MS: [number, number] = [7000, 13000]; // idle: a look around now and then
+const IDLE_EVERY_MS: [number, number] = [6000, 10000]; // idle: a look around now and then
+const FIRST_IDLE_MS = 2500;
+const HOLD_MS = 1000; // looking left / right, or tilted, he holds for a second
+const TILT_MS = 700; // how long a tilt takes (the CSS transition in DesignTeamIllustration)
+const TILT_DEG: [number, number] = [5, 8];
+const SPEAK_NOD_DEG = 3; // while shouting, his head moves a little with each word
 /** While he speaks: the mouth goes open → half → closed …, restarting at "open" on each word the voice reports. */
 const MOUTH_STEP_MS = 95;
 const MOUTH_CYCLE: Mouth[] = ["open", "half", "closed", "half", "open", "half", "closed", "closed"];
@@ -38,6 +44,12 @@ export function useMascotPerformance() {
   const [frame, setFrame] = useState<string | null>(null);
   const [mouth, setMouth] = useState<Mouth>("closed");
   const [line, setLine] = useState<string | null>(null);
+  /** The head layer's sideways tilt (degrees, about his neck), and the head-layer frame shown when he turns (null: facing you). */
+  const [tilt, setTilt] = useState(0);
+  const [headFrame, setHeadFrame] = useState<string | null>(null);
+  /** The body and head layers have loaded (until then the whole picture shows), and which head frames exist. */
+  const [layers, setLayers] = useState(false);
+  const [heads, setHeads] = useState<string[]>([]);
 
   const run = useRef(0); // the current performance; older steps check it and stop
   const timers = useRef(new Set<number>());
@@ -74,18 +86,31 @@ export function useMascotPerformance() {
     [wait],
   );
 
-  // Preload every listed frame (decoded, so switching never flickers); remember which ones exist.
+  // Preload the layers and every listed frame (decoded, so switching never flickers); remember which ones exist. A listed frame that is
+  // not there (not drawn yet) is skipped quietly.
   useEffect(() => {
-    for (const src of allFrameSources()) {
+    let live = true;
+    const load = (src: string) => {
       const img = new window.Image();
       img.decoding = "async";
       img.src = src;
-      img
-        .decode()
-        .then(() => ready.current.add(src))
-        .catch(() => console.warn(`[mascot] frame not available, skipped: ${src}`));
-    }
-    return warmUpVoices();
+      return img.decode().then(
+        () => true,
+        () => false,
+      );
+    };
+    void Promise.all([load(BODY_LAYER), load(HEAD_LAYER)]).then(([b, h]) => live && setLayers(b && h));
+    for (const src of allFrameSources())
+      void load(src).then((ok) => {
+        if (!ok) return console.debug(`[mascot] frame not drawn yet, skipped: ${src}`);
+        ready.current.add(src);
+        if (live && headFrameSources().includes(src)) setHeads((h) => (h.includes(src) ? h : [...h, src]));
+      });
+    const stopVoices = warmUpVoices();
+    return () => {
+      live = false;
+      stopVoices();
+    };
   }, []);
 
   /** The shout: prepare → shouting (speaking) → recovery → idle. */
@@ -95,6 +120,8 @@ export function useMascotPerformance() {
       clearTimers();
       stopSpeaking();
       busy.current = true;
+      setTilt(0);
+      setHeadFrame(null); // whatever the idle look was doing, he faces you
       const d = dialogueFor(category);
       setLine(d.text);
       setMouth("closed");
@@ -143,6 +170,7 @@ export function useMascotPerformance() {
             if (run.current !== token) return;
             speaking = true;
             step = 0; // each word opens the mouth again
+            setTilt((t) => (t > 0 ? -SPEAK_NOD_DEG : SPEAK_NOD_DEG)); // and his head moves with the emphasis
           },
           onEnd: finish,
         });
@@ -150,6 +178,7 @@ export function useMascotPerformance() {
       });
       live = false;
       if (!spoken) return;
+      setTilt(0);
       show("closed");
       if (!(await play(sh, token))) return; // the shout's least duration (and the body loop, once)
 
@@ -174,29 +203,56 @@ export function useMascotPerformance() {
     return () => window.removeEventListener(CATEGORY_PICKED, onPick);
   }, [perform]);
 
-  // Idle: now and then he looks left or right (not while shouting, not for visitors who prefer less motion, not in a hidden tab).
+  // Idle, every 6–10 s (not while shouting, not for visitors who prefer less motion, not in a hidden tab): he turns his head to his left,
+  // holds, back to the centre, then to his right, holds, back (only if the head frames are drawn: see frames.ts), and now and then tilts
+  // his head sideways 5–8°, holds, and straightens. With no head frames, the tilt is all he does.
   useEffect(() => {
     if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
     let id = 0;
-    const schedule = () => {
-      const [a, b] = LOOK_EVERY_MS;
-      id = window.setTimeout(async () => {
-        if (!busy.current && !document.hidden) {
-          const token = ++run.current;
-          const dir = Math.random() < 0.5 ? "lookLeft" : "lookRight";
-          setState(dir);
-          const finished = await play(FRAMES[dir], token);
-          if (finished) {
-            setState("idle");
-            setFrame(null);
-          }
-        }
-        schedule();
-      }, a + Math.random() * (b - a));
+    const turn = async (dir: "lookLeft" | "lookRight", token: number) => {
+      const frames = FRAMES[dir].frames.filter((s) => ready.current.has(s));
+      if (!frames.length) return true;
+      setState(dir);
+      for (const s of frames) {
+        setHeadFrame(s);
+        if (!(await wait(FRAMES[dir].frameMs, token))) return false;
+      }
+      if (!(await wait(HOLD_MS, token))) return false;
+      for (const s of [...frames].reverse().slice(1)) {
+        setHeadFrame(s);
+        if (!(await wait(FRAMES[dir].frameMs, token))) return false;
+      }
+      setHeadFrame(null);
+      if (!(await wait(FRAMES[dir].frameMs, token))) return false;
+      setState("idle");
+      return true;
     };
-    schedule();
+    const cycle = async () => {
+      const token = ++run.current;
+      const canTurn = [...FRAMES.lookLeft.frames, ...FRAMES.lookRight.frames].some((s) => ready.current.has(s));
+      if (canTurn) {
+        if (!(await turn("lookLeft", token))) return;
+        if (!(await wait(400, token))) return;
+        if (!(await turn("lookRight", token))) return;
+      }
+      if (!canTurn || Math.random() < 0.5) {
+        const [lo, hi] = TILT_DEG;
+        setTilt((lo + Math.random() * (hi - lo)) * (Math.random() < 0.5 ? -1 : 1));
+        if (!(await wait(TILT_MS + HOLD_MS, token))) return;
+        setTilt(0);
+        await wait(TILT_MS, token);
+      }
+    };
+    const schedule = (ms: number) => {
+      id = window.setTimeout(async () => {
+        if (!busy.current && !document.hidden) await cycle();
+        const [a, b] = IDLE_EVERY_MS;
+        schedule(a + Math.random() * (b - a));
+      }, ms);
+    };
+    schedule(FIRST_IDLE_MS);
     return () => window.clearTimeout(id);
-  }, [play]);
+  }, [wait]);
 
   // Leaving the page: silence and stop everything.
   useEffect(
@@ -208,5 +264,5 @@ export function useMascotPerformance() {
     [clearTimers],
   );
 
-  return { state, frame, mouth, line };
+  return { state, frame, mouth, line, tilt, headFrame, layers, heads };
 }

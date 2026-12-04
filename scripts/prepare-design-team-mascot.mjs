@@ -5,11 +5,19 @@
 //
 // His head is also drawn a little bigger (HEAD_SCALE), so his face reads at the size the page shows him.
 //
+// Three files, all the same 1255 × 316 canvas, so they line up exactly:
+//   design-team-mascot.webp        the whole picture (shown until the layers below have loaded, and as the fallback)
+//   design-team-mascot-body.webp   everything but his head, with the space behind the head filled in (backdrop / wave)
+//   design-team-mascot-head.webp   his head alone (hair, face, spectacles, beard), so it can tilt about his neck
+// Drawn together, body + head give the whole picture.
+//
 //   node scripts/prepare-design-team-mascot.mjs [photos/Mascott.webp]
 import sharp from "sharp";
 
 const from = process.argv[2] ?? "photos/Mascott.webp";
 const out = "public/mascot/design-team-mascot.webp";
+const outBody = "public/mascot/design-team-mascot-body.webp";
+const outHead = "public/mascot/design-team-mascot-head.webp";
 const BG = [237, 239, 253];
 
 // ── 1. A bigger head: his head (hair, face, beard) is cut out, scaled up about the top of his hair (so he stays clear of the top bar)
@@ -23,6 +31,8 @@ const OVAL = { cx: 842, cy: 92, rx: 92, ry: 96 }; // his head lies inside this o
 const src = await sharp(from).removeAlpha().raw().toBuffer({ resolveWithObject: true });
 const { width: w, height: h } = src.info;
 const data = src.data;
+let plate; // the picture with his head painted out (the body layer, before the backdrop goes)
+const headA = new Float32Array(w * h); // where the (bigger) head is, 0..1, on the whole canvas
 {
   const bw = HEAD.x1 - HEAD.x0, bh = HEAD.y1 - HEAD.y0;
   const at = (x, y) => (y * w + x) * 3;
@@ -87,6 +97,7 @@ const data = src.data;
       const j = at(xx, y), i = at(x, y);
       data[i] = data[j]; data[i + 1] = data[j + 1]; data[i + 2] = data[j + 2];
     }
+  plate = Buffer.from(data);
   const sw = Math.round(bw * HEAD_SCALE), sh = Math.round(bh * HEAD_SCALE);
   const big = await sharp(head, { raw: { width: bw, height: bh, channels: 4 } }).resize(sw, sh, { kernel: "lanczos3" }).raw().toBuffer();
   const left = Math.round(ANCHOR.x - (ANCHOR.x - HEAD.x0) * HEAD_SCALE);
@@ -97,6 +108,7 @@ const data = src.data;
       if (X < 0 || Y < 0 || X >= w || Y >= h) continue;
       const o = (y * sw + x) * 4, a = big[o + 3] / 255, i = at(X, Y);
       if (!a) continue;
+      headA[Y * w + X] = a;
       for (let c = 0; c < 3; c++) data[i + c] = Math.round(big[o + c] * a + data[i + c] * (1 - a));
     }
 }
@@ -104,46 +116,58 @@ const data = src.data;
 // ── 2. The backdrop goes.
 // The backdrop and the waves' soft, pale gradients are bluish (blue clearly above red); the shirt, mug and laptop are neutral whites or
 // darker, so the fill never reaches into them.
-const px = (p) => [data[p * 3], data[p * 3 + 1], data[p * 3 + 2]];
-const dist = (c) => Math.hypot(c[0] - BG[0], c[1] - BG[1], c[2] - BG[2]);
-const bluish = (p) => {
-  const [r, g, b] = px(p);
-  return b >= 225 && b - r >= 9 && b - r <= 70 && g - r >= -3;
-};
-const reach = new Uint8Array(w * h);
-const stack = [];
-for (let x = 0; x < w; x++) stack.push(x, (h - 1) * w + x);
-for (let y = 0; y < h; y++) stack.push(y * w, y * w + w - 1);
-while (stack.length) {
-  const p = stack.pop();
-  if (reach[p] || !bluish(p)) continue;
-  reach[p] = 1;
-  const x = p % w;
-  if (x > 0) stack.push(p - 1);
-  if (x < w - 1) stack.push(p + 1);
-  if (p >= w) stack.push(p - w);
-  if (p < w * (h - 1)) stack.push(p + w);
-}
-// Opacity from how far a reached pixel is from the backdrop colour: the backdrop goes, its pale gradients fade softly, the waves'
-// solid blue (and anything else) stays fully opaque. Partly clear pixels are colour-unmixed so they look as drawn on the page.
-const NEAR = 5, FAR = 42;
-const rgba = Buffer.alloc(w * h * 4);
-let cleared = 0;
-for (let p = 0; p < w * h; p++) {
-  const c = px(p);
-  let a = 1;
-  if (reach[p]) {
-    const t = Math.min(1, Math.max(0, (dist(c) - NEAR) / (FAR - NEAR)));
-    a = t * t * (3 - 2 * t);
-    // The artwork's outermost 2px (top and sides) carry a slightly darker scan line: backdrop, clear it.
-    const x = p % w, y = (p / w) | 0;
-    if (y < 2 || x < 2 || x >= w - 2) a = 0;
-    if (a === 0) cleared++;
-    else for (let i = 0; i < 3; i++) c[i] = Math.max(0, Math.min(255, Math.round((c[i] - (1 - a) * BG[i]) / a)));
+function removeBackdrop(data) {
+  const px = (p) => [data[p * 3], data[p * 3 + 1], data[p * 3 + 2]];
+  const dist = (c) => Math.hypot(c[0] - BG[0], c[1] - BG[1], c[2] - BG[2]);
+  const bluish = (p) => {
+    const [r, g, b] = px(p);
+    return b >= 225 && b - r >= 9 && b - r <= 70 && g - r >= -3;
+  };
+  const reach = new Uint8Array(w * h);
+  const stack = [];
+  for (let x = 0; x < w; x++) stack.push(x, (h - 1) * w + x);
+  for (let y = 0; y < h; y++) stack.push(y * w, y * w + w - 1);
+  while (stack.length) {
+    const p = stack.pop();
+    if (reach[p] || !bluish(p)) continue;
+    reach[p] = 1;
+    const x = p % w;
+    if (x > 0) stack.push(p - 1);
+    if (x < w - 1) stack.push(p + 1);
+    if (p >= w) stack.push(p - w);
+    if (p < w * (h - 1)) stack.push(p + w);
   }
-  rgba[p * 4] = c[0]; rgba[p * 4 + 1] = c[1]; rgba[p * 4 + 2] = c[2]; rgba[p * 4 + 3] = Math.round(a * 255);
+  // Opacity from how far a reached pixel is from the backdrop colour: the backdrop goes, its pale gradients fade softly, the waves'
+  // solid blue (and anything else) stays fully opaque. Partly clear pixels are colour-unmixed so they look as drawn on the page.
+  const NEAR = 5, FAR = 42;
+  const rgba = Buffer.alloc(w * h * 4);
+  let cleared = 0;
+  for (let p = 0; p < w * h; p++) {
+    const c = px(p);
+    let a = 1;
+    if (reach[p]) {
+      const t = Math.min(1, Math.max(0, (dist(c) - NEAR) / (FAR - NEAR)));
+      a = t * t * (3 - 2 * t);
+      // The artwork's outermost 2px (top and sides) carry a slightly darker scan line: backdrop, clear it.
+      const x = p % w, y = (p / w) | 0;
+      if (y < 2 || x < 2 || x >= w - 2) a = 0;
+      if (a === 0) cleared++;
+      else for (let i = 0; i < 3; i++) c[i] = Math.max(0, Math.min(255, Math.round((c[i] - (1 - a) * BG[i]) / a)));
+    }
+    rgba[p * 4] = c[0]; rgba[p * 4 + 1] = c[1]; rgba[p * 4 + 2] = c[2]; rgba[p * 4 + 3] = Math.round(a * 255);
+  }
+  return { rgba, cleared };
 }
-const res = await sharp(rgba, { raw: { width: w, height: h, channels: 4 } })
-  .webp({ quality: 92, alphaQuality: 100, effort: 6, smartSubsample: true })
-  .toFile(out);
-console.log(`${out}  ${res.width} × ${res.height}  ${(res.size / 1024).toFixed(0)} KB, backdrop pixels cleared: ${cleared} of ${w * h}`);
+
+const save = (buf, file) => sharp(buf, { raw: { width: w, height: h, channels: 4 } }).webp({ quality: 92, alphaQuality: 100, effort: 6, smartSubsample: true }).toFile(file);
+const whole = removeBackdrop(data);
+const res = await save(whole.rgba, out);
+console.log(`${out}  ${res.width} × ${res.height}  ${(res.size / 1024).toFixed(0)} KB, backdrop pixels cleared: ${whole.cleared} of ${w * h}`);
+// The head layer: the whole picture where his head is (its soft edge kept), nothing elsewhere.
+const head = Buffer.from(whole.rgba);
+for (let p = 0; p < w * h; p++) head[p * 4 + 3] = Math.round(head[p * 4 + 3] * headA[p]);
+const body = removeBackdrop(plate).rgba;
+for (const [buf, file] of [[body, outBody], [head, outHead]]) {
+  const r = await save(buf, file);
+  console.log(`${file}  ${r.width} × ${r.height}  ${(r.size / 1024).toFixed(0)} KB`);
+}
