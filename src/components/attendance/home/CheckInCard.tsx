@@ -2,13 +2,13 @@
 
 import { useEffect, useEffectEvent, useMemo, useState, useSyncExternalStore, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { CalendarDays, CheckCircle2, Clock, CloudOff, Lock, LogIn, LogOut, MapPin, Wifi } from "lucide-react";
+import { CalendarDays, CheckCircle2, Clock, CloudOff, LogIn, LogOut, MapPin, Wifi } from "lucide-react";
 import { Modal } from "@/components/Modal";
 import { useToast } from "@/components/Toast";
 import type { TodayCard } from "@/lib/attendance/checkin";
-import { applyEarlyDepartureAction, cancelRequestAction, checkInAction, checkOutAction } from "@/lib/attendance/actions/staff";
-import { checkInOpen, checkoutGate, formatWait, LOCATION_REQUIRED } from "@/lib/attendance/checkin-rules";
-import { formatClockDuration, formatDayCaps, formatHours, istClock12, istMinutes } from "@/lib/attendance/time";
+import { cancelRequestAction, checkInAction, checkOutAction } from "@/lib/attendance/actions/staff";
+import { LOCATION_REQUIRED } from "@/lib/attendance/checkin-rules";
+import { formatClockDuration, formatDayCaps, formatHours, istClock12 } from "@/lib/attendance/time";
 import { Badge, IconBadge, PlaceBadge } from "../ui";
 import { useAct } from "../use-act";
 import { useOnline } from "../pwa/AttPwa";
@@ -180,7 +180,6 @@ export function CheckInCard({ card, userId }: { card: TodayCard; userId: string 
   const { act, pending: actPending } = useAct();
   const [saving, startSaving] = useTransition();
   const [locating, setLocating] = useState(false);
-  const [asking, setAsking] = useState(false);
   /** The punch waiting for the one-time "why we ask for your location" note (before the phone's first prompt). */
   const [explain, setExplain] = useState<"in" | "out" | null>(null);
   const [loc, setLoc] = useState<Loc>({ state: "unknown" });
@@ -202,14 +201,6 @@ export function CheckInCard({ card, userId }: { card: TodayCard; userId: string 
     const t = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(t);
   }, [open]);
-
-  // Check-in opens at 8:00 AM: before then the button is locked, and the clock is followed so it unlocks on time.
-  const tooEarly = !checkIn && !checkInOpen(istMinutes(now));
-  useEffect(() => {
-    if (!tooEarly) return;
-    const t = setInterval(() => setNow(Date.now()), 15000);
-    return () => clearInterval(t);
-  }, [tooEarly]);
 
   // Location permission, for the hint under the button (where the browser can tell without asking).
   useEffect(() => {
@@ -282,7 +273,6 @@ export function CheckInCard({ card, userId }: { card: TodayCard; userId: string 
   }, [online, queued]);
 
   const workedMs = checkIn ? (checkOut ? Date.parse(checkOut) : now) - Date.parse(checkIn) : 0;
-  const gate = checkoutGate({ workedMs, requiredHours: card.requiredHours, isExtraWork: !!server?.isExtraWork, earlyApproved: card.early?.status === "approved" });
   const onLeave = card.leaveToday === "none";
   const done = !!checkOut;
   const busy = saving || locating || !!queued;
@@ -337,12 +327,6 @@ export function CheckInCard({ card, userId }: { card: TodayCard; userId: string 
             </div>
             {checkIn && <Line label="Check In" value={istClock12(checkIn)} />}
             {checkOut && <Line label="Check Out" value={istClock12(checkOut)} />}
-            {open && !gate.allowed && !queued && (
-              <p className="flex items-baseline justify-between gap-4 text-sm" aria-live="polite">
-                <span className="text-gray-500">Check out available in</span>
-                <span className="font-bold tabular-nums text-[#b45309]">{formatClockDuration(gate.remainingMs / 1000)}</span>
-              </p>
-            )}
             {server?.checkOut && server.hoursWorked != null && <p className="text-xs text-gray-500">{formatHours(server.hoursWorked)} recorded</p>}
             {server?.place && (
               <p className="flex flex-wrap items-center gap-1.5" data-testid="checkin-place">
@@ -373,22 +357,10 @@ export function CheckInCard({ card, userId }: { card: TodayCard; userId: string 
             </span>
           ) : open ? (
             <>
-              <button type="button" onClick={() => punch("out")} disabled={busy || !gate.allowed} className={gate.allowed ? "att-btn-in" : "att-btn-out"}>
-                {gate.allowed ? <LogOut size={18} aria-hidden /> : <Lock size={16} aria-hidden />} {label("Check Out")}
+              {/* Check-out is open at any time (a short day is still marked early out). */}
+              <button type="button" onClick={() => punch("out")} disabled={busy} className="att-btn-in">
+                <LogOut size={18} aria-hidden /> {label("Check Out")}
               </button>
-              {!gate.allowed && (
-                <p className="text-center text-xs text-gray-500 lg:text-right">
-                  Opens after {formatHours(card.requiredHours)} worked (in {formatWait(gate.remainingMs)}).
-                  {!card.early && (
-                    <>
-                      {" "}
-                      <button type="button" className="att-link-btn" onClick={() => setAsking(true)}>
-                        Need to leave early?
-                      </button>
-                    </>
-                  )}
-                </p>
-              )}
               {card.early?.status === "pending" && (
                 <p className="text-center text-xs text-[#b45309] lg:max-w-[16rem] lg:text-right">
                   Early check-out asked, waiting for {card.approver.replace(/ \(.*\)$/, "")}.{" "}
@@ -403,8 +375,8 @@ export function CheckInCard({ card, userId }: { card: TodayCard; userId: string 
               )}
             </>
           ) : (
-            <button type="button" onClick={() => punch("in")} disabled={busy || onLeave || tooEarly} className={tooEarly ? "att-btn-out" : "att-btn-in"}>
-              {tooEarly ? <Lock size={18} aria-hidden /> : <LogIn size={18} aria-hidden />} {tooEarly ? "Check-in opens at 8:00 AM" : label("Check In")}
+            <button type="button" onClick={() => punch("in")} disabled={busy || onLeave} className="att-btn-in">
+              <LogIn size={18} aria-hidden /> {label("Check In")}
             </button>
           )}
           {locHint && !queued && (
@@ -423,7 +395,6 @@ export function CheckInCard({ card, userId }: { card: TodayCard; userId: string 
               ? "Work from home is approved for today. Allow your location when asked: it is recorded with each check-in and check-out."
               : `Check in from anywhere. Allow your location when asked: it is recorded, and within ${card.officeRadiusM} m of the office (or on the office Wi-Fi) counts as in office.`}
       </p>
-      {asking && <EarlyDialog approver={card.approver} onClose={() => setAsking(false)} />}
       {explain && (
         <Modal title="Allow your location" onClose={() => setExplain(null)}>
           <p className="text-sm text-gray-600">
@@ -453,35 +424,5 @@ export function CheckInCard({ card, userId }: { card: TodayCard; userId: string 
         </Modal>
       )}
     </section>
-  );
-}
-
-function EarlyDialog({ approver, onClose }: { approver: string; onClose: () => void }) {
-  const { act, pending } = useAct();
-  const [reason, setReason] = useState("");
-  return (
-    <Modal title="Ask to check out early" onClose={onClose}>
-      <p className="text-sm text-gray-600">Goes to {approver}. Once approved, Check Out opens straight away.</p>
-      <label className="mt-3 flex flex-col gap-1 text-xs font-semibold text-gray-500">
-        Reason
-        <textarea className="input" rows={3} maxLength={1000} value={reason} onChange={(e) => setReason(e.target.value)} autoFocus />
-      </label>
-      <div className="mt-5 flex justify-end gap-2">
-        <button type="button" className="btn btn-ghost btn-sm" onClick={onClose}>
-          Cancel
-        </button>
-        <button
-          type="button"
-          className="btn btn-primary btn-sm"
-          disabled={pending || reason.trim().length < 3}
-          onClick={async () => {
-            const r = await act(() => applyEarlyDepartureAction(reason));
-            if (r.ok) onClose();
-          }}
-        >
-          Send request
-        </button>
-      </div>
-    </Modal>
   );
 }

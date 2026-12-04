@@ -11,6 +11,8 @@
  * network. The browser reports the position itself, so it can be faked; the method ("ip" or "gps") is recorded so HR can see which was used.
  * A remote punch on a day with approved WFH counts as WFH; remote without it is still present (and late is judged the same way anywhere).
  *
+ * When: any time. Check-in and check-out are never refused for the hour or the hours worked (one of each per day); the day still records
+ * late and early out:
  * Late = check-in after shift start + grace. Early out = check-out more than `earlyOutMinutes` (30) before shift end. With first-half leave
  * the day starts at the second half; with second-half leave it ends at the first half's end. Extra-work days (holidays, weekly offs) are
  * never late or early, and every hour on them is excess.
@@ -111,15 +113,11 @@ export function punchPlace(input: { ip: string | null; position: Position | null
 
 export type CheckInDecision = ({ ok: true; isWfh: boolean; isExtraWork: boolean } & PunchSpot) | { ok: false; error: string };
 
-/** Whether a check-in is allowed now, and how it is recorded. A remote check-in counts as WFH only with WFH approved for the day. */
-/** Check-in opens at 08:00 IST: a punch in the night (1:29 AM) is not a working day's check-in. */
-export const CHECKIN_OPENS_MIN = 8 * 60;
-export const CHECKIN_TOO_EARLY = "Check-in opens at 8:00 AM. Please check in after 8:00 AM.";
-export const checkInOpen = (nowMin: number) => nowMin >= CHECKIN_OPENS_MIN;
-
+/**
+ * Whether a check-in is allowed, and how it is recorded. A remote check-in counts as WFH only with WFH approved for the day. There is no
+ * time limit: a check-in is taken at any hour (late is still marked on the day, from the shift start and grace).
+ */
 export function decideCheckIn(input: {
-  /** Now, in minutes past midnight IST: before CHECKIN_OPENS_MIN the check-in is refused. */
-  nowMin?: number;
   alreadyCheckedIn: boolean;
   /** Approved leave covering today: "none" = the whole day. */
   leaveToday: "none" | "first" | "second" | null;
@@ -131,7 +129,6 @@ export function decideCheckIn(input: {
 }): CheckInDecision {
   if (input.alreadyCheckedIn) return { ok: false, error: "You have already checked in today. There is one check-in and one check-out per day." };
   if (input.leaveToday === "none") return { ok: false, error: "You are on leave today. Cancel the leave first if you are working." };
-  if (input.nowMin != null && !checkInOpen(input.nowMin)) return { ok: false, error: CHECKIN_TOO_EARLY };
   const place = punchPlace(input, "check in");
   if (!place.ok) return place;
   return { ...place, isWfh: input.wfhApproved && place.place === "remote", isExtraWork: input.kind !== "working" };
@@ -211,21 +208,6 @@ export function computeDay(input: {
   if (input.halfLeave && input.halfLeave !== "none") status = hoursWorked >= input.shift.halfDayHours - input.shift.graceMinutes / 60 ? "half_day" : "absent";
   else status = statusForHours(hoursWorked, input.shift, input.isWfh);
   return { hoursWorked, deficitHours: diff < 0 ? -diff : 0, excessHours: diff > 0 ? diff : 0, isLate: late, isEarlyOut: early, status };
-}
-
-export type CheckoutGate = { allowed: boolean; remainingMs: number; requiredHours: number; why: "worked" | "approved_early" | "extra_work" | "wait" };
-
-/**
- * Whether a person may check out yet: only once they have worked the hours expected of them today (the shift's full-day hours, 7.5 by
- * default; the half-day hours with half-day leave), unless their manager or HR approved leaving early today. Extra work on a holiday or
- * weekly off has no minimum. `remainingMs` is how long until check-out opens (0 when allowed).
- */
-export function checkoutGate(i: { workedMs: number; requiredHours: number; isExtraWork: boolean; earlyApproved: boolean }): CheckoutGate {
-  const requiredMs = Math.round(i.requiredHours * 3_600_000);
-  if (i.isExtraWork) return { allowed: true, remainingMs: 0, requiredHours: i.requiredHours, why: "extra_work" };
-  if (i.workedMs >= requiredMs) return { allowed: true, remainingMs: 0, requiredHours: i.requiredHours, why: "worked" };
-  if (i.earlyApproved) return { allowed: true, remainingMs: 0, requiredHours: i.requiredHours, why: "approved_early" };
-  return { allowed: false, remainingMs: requiredMs - Math.max(0, i.workedMs), requiredHours: i.requiredHours, why: "wait" };
 }
 
 /** 16_320_000 ms → "4h 32m" (rounded up to the minute, so it never says 0m while still waiting). */
