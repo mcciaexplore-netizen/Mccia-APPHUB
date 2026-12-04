@@ -2,13 +2,12 @@
 
 import { useEffect, useEffectEvent, useMemo, useState, useSyncExternalStore, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { CalendarDays, CheckCircle2, Clock, CloudOff, LogIn, LogOut, MapPin, Wifi } from "lucide-react";
+import { CalendarDays, CheckCircle2, CloudOff, LogIn, LogOut, MapPin, Wifi } from "lucide-react";
 import { Modal } from "@/components/Modal";
 import { useToast } from "@/components/Toast";
 import type { TodayCard } from "@/lib/attendance/checkin";
 import { cancelRequestAction, checkInAction, checkOutAction } from "@/lib/attendance/actions/staff";
-import { LOCATION_REQUIRED } from "@/lib/attendance/checkin-rules";
-import { formatClockDuration, formatDayCaps, formatHours, istClock12 } from "@/lib/attendance/time";
+import { formatDayCaps, formatHours, istClock12 } from "@/lib/attendance/time";
 import { Badge, IconBadge, PlaceBadge } from "../ui";
 import { useAct } from "../use-act";
 import { useOnline } from "../pwa/AttPwa";
@@ -93,18 +92,6 @@ const wasExplained = () => {
   }
 };
 const isIos = () => typeof navigator !== "undefined" && /iPhone|iPad|iPod/.test(navigator.userAgent);
-
-/** What the accuracy of the last reading means, for the line under the button: green when good, amber when vague, and why it might be vague. */
-function accuracyHint(acc: number): { text: string; tone: string } {
-  if (acc > 500) {
-    return isIos()
-      ? { text: `GPS accuracy: ${acc} m. GPS accuracy is low. Make sure Location Services and Precise Location are on for this app, and that you are not in Low Power Mode.`, tone: "text-[#b45309]" }
-      : { text: `GPS accuracy: ${acc} m. Please allow precise location for accurate check-in: Settings → Location → App permissions → Chrome → Use precise location.`, tone: "text-[#b45309]" };
-  }
-  if (acc > 300) return { text: `GPS accuracy: ${acc} m. GPS accuracy is low. Make sure location services are on and you are not in low power mode.`, tone: "text-[#b45309]" };
-  if (acc > GOOD_ENOUGH_M) return { text: `GPS accuracy: ${acc} m. Near a window or outside it improves.`, tone: "text-[#b45309]" };
-  return { text: `GPS accuracy: ${acc} m.`, tone: "text-[var(--att-primary-2)]" };
-}
 
 // ── Offline queue ─────────────────────────────────────────────────────────
 // A check-in or check-out tapped with no connection is kept on this device and sent when it reconnects. The time recorded is the moment it
@@ -295,89 +282,60 @@ export function CheckInCard({ card, userId }: { card: TodayCard; userId: string 
     server?.isExtraWork && <Badge key="x" tone="purple">Extra work</Badge>,
   ].filter(Boolean);
 
-  const accHint = loc.accuracy != null ? accuracyHint(loc.accuracy) : null;
-  const locHint = done && !card.multi
-    ? null
-    : loc.state === "denied"
-      ? `${LOCATION_REQUIRED} ${isIos() ? "On iPhone: Settings → Privacy & Security → Location Services → Safari Websites (or this app) → While Using." : "On Android: tap the lock icon by the address, or Settings → Apps → Chrome → Permissions → Location → Allow."}`
+  // One small line under the box while the browser has not been given location (hidden once it has).
+  const needLocation = (!done || (card.multi && !onLeave)) && !queued && (loc.state === "prompt" || loc.state === "denied" || loc.state === "unavailable");
+  const howTo =
+    loc.state === "denied"
+      ? isIos()
+        ? "On iPhone: Settings → Privacy & Security → Location Services → Safari Websites (or this app) → While Using."
+        : "On Android: tap the lock icon by the address, or Settings → Apps → Chrome → Permissions → Location → Allow."
       : loc.state === "unavailable"
-        ? "Your location could not be found. Turn on location (GPS) and try again. On the office Wi-Fi you can still check in."
-        : accHint
-          ? accHint.text
-          : loc.state === "prompt"
-            ? "You will be asked for your location: it is needed to check in and out, and recorded with each."
-            : null;
-  const hintTone = loc.state === "denied" || loc.state === "unavailable" ? "text-[#b45309]" : accHint ? accHint.tone : "text-gray-500";
+        ? "Turn on location (GPS) and try again. On the office Wi-Fi you can still check in."
+        : undefined;
+  const firstIn = sessions[0]?.in ?? checkIn;
+  const lastOut = checkOut;
 
   return (
+    <>
     <section className="att-card att-checkin">
-      <div className="grid gap-5 p-5 sm:p-6 lg:grid-cols-[1.15fr_1.1fr_auto] lg:items-center lg:gap-6">
-        <div className="flex items-start gap-4">
-          <IconBadge icon={CalendarDays} tone="green" size={20} />
+      <div className="grid gap-4 p-4 sm:p-5 md:grid-cols-[1fr_1fr_auto] md:items-center md:gap-6">
+        <div className="flex items-start gap-3">
+          <IconBadge icon={CalendarDays} tone="green" size={18} />
           <div className="min-w-0">
-            <p className="text-lg font-extrabold tracking-wide text-[var(--att-primary)]">{formatDayCaps(card.today)}</p>
+            <p className="text-base font-extrabold tracking-wide text-[var(--att-primary)]">{formatDayCaps(card.today)}</p>
             <p className="text-sm text-gray-500">
-              {card.shift.name} shift · {card.shift.startTime}–{card.shift.endTime} (grace {card.shift.graceMinutes} min)
+              {card.shift.name} shift · {card.shift.startTime}–{card.shift.endTime}
             </p>
-            {marks.length > 0 && <div className="mt-2 flex flex-wrap gap-1.5">{marks}</div>}
+            {marks.length > 0 && <div className="mt-1.5 flex flex-wrap gap-1.5">{marks}</div>}
           </div>
         </div>
 
-        <div className="flex items-start gap-4 lg:border-l lg:border-[var(--att-line)] lg:pl-6">
-          <span className="hidden lg:inline-grid">
-            <IconBadge icon={Clock} tone="grey" size={20} />
-          </span>
-          <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-            <div className="text-center lg:text-left">
-              <p className="text-[0.7rem] font-bold uppercase tracking-[0.12em] text-gray-500">Time worked</p>
-              <p className="att-timer">{formatClockDuration(workedMs / 1000)}</p>
-            </div>
-            {sessions.length > 1 ? (
-              <ol className="flex flex-col gap-0.5" aria-label="Today's sessions">
-                {sessions.map((x, i) => (
-                  <li key={x.in}>
-                    <Line label={`Session ${i + 1}`} value={`${istClock12(x.in)} – ${x.out ? istClock12(x.out) : showOut && i === sessions.length - 1 ? istClock12(new Date(local!.at).toISOString()) : "now"}`} />
-                  </li>
-                ))}
-              </ol>
-            ) : (
-              <>
-                {checkIn && <Line label="Check In" value={istClock12(checkIn)} />}
-                {checkOut && <Line label="Check Out" value={istClock12(checkOut)} />}
-              </>
-            )}
-            {server?.checkOut && server.hoursWorked != null && <p className="text-xs text-gray-500">{formatHours(server.hoursWorked)} recorded</p>}
-            {server?.place && (
-              <p className="flex flex-wrap items-center gap-1.5" data-testid="checkin-place">
-                <PlaceBadge place={server.place} area={server.area} distanceM={server.area ? null : server.distanceM} />
-                {m && (
-                  <span className="inline-flex items-center gap-1 text-xs text-gray-500">
-                    <m.icon size={12} aria-hidden /> {m.label}
-                  </span>
-                )}
-              </p>
-            )}
-            {!server?.place && m && (
-              <p className="inline-flex items-center gap-1 text-xs text-gray-500">
-                <m.icon size={12} aria-hidden /> {m.label}
-              </p>
-            )}
-          </div>
+        <div className="flex min-w-0 flex-col gap-1 md:border-l md:border-[var(--att-line)] md:pl-6">
+          <Line label="Check In" value={checkIn ? istClock12(checkIn) : "—"} />
+          <Line label="Check Out" value={checkOut ? istClock12(checkOut) : "—"} />
+          {(server?.place || done) && (
+            <p className="mt-1 flex flex-wrap items-center gap-1.5" data-testid="checkin-place">
+              {server?.place && <PlaceBadge place={server.place} area={server.area} distanceM={server.area ? null : server.distanceM} />}
+              {done && <Badge tone="grey">Out</Badge>}
+              {m && (
+                <span className="inline-flex items-center gap-1 text-xs text-gray-500">
+                  <m.icon size={12} aria-hidden /> {m.label}
+                </span>
+              )}
+            </p>
+          )}
         </div>
 
-        <div className="flex flex-col gap-2 lg:items-end">
+        <div className="flex flex-col gap-2 md:items-end">
           {queued ? (
             <span className="att-queued">
               <CloudOff size={18} aria-hidden /> {queued.kind === "in" ? "Check-in" : "Check-out"} saved: sent when you are back online
             </span>
           ) : done && card.multi && !onLeave ? (
             // Checked out, and several sessions a day are on: check in again (out for a meeting, back later).
-            <>
-              <button type="button" onClick={() => punch("in")} disabled={busy} className="att-btn-in">
-                <LogIn size={18} aria-hidden /> {label("Check In again")}
-              </button>
-              <p className="text-center text-xs text-gray-500 lg:text-right">Checked out. Back at work? Check in again; today&apos;s hours add up.</p>
-            </>
+            <button type="button" onClick={() => punch("in")} disabled={busy} className="att-btn-in">
+              <LogIn size={18} aria-hidden /> {label("Check In again")}
+            </button>
           ) : done ? (
             <span className="inline-flex items-center justify-center gap-2 rounded-xl bg-[var(--att-primary-tint)] px-5 py-3 text-sm font-bold text-[var(--att-primary-2)]">
               <CheckCircle2 size={18} aria-hidden /> Done for today
@@ -389,16 +347,12 @@ export function CheckInCard({ card, userId }: { card: TodayCard; userId: string 
                 <LogOut size={18} aria-hidden /> {label("Check Out")}
               </button>
               {card.early?.status === "pending" && (
-                <p className="text-center text-xs text-[#b45309] lg:max-w-[16rem] lg:text-right">
+                <p className="text-center text-xs text-[#b45309] md:max-w-[16rem] md:text-right">
                   Early check-out asked, waiting for {card.approver.replace(/ \(.*\)$/, "")}.{" "}
                   <button type="button" className="att-link-btn" disabled={actPending} onClick={() => act(() => cancelRequestAction("early", card.early!.id))}>
                     Withdraw
                   </button>
                 </p>
-              )}
-              {card.early?.status === "approved" && <p className="text-center text-xs font-semibold text-[var(--att-primary-2)] lg:text-right">Early check-out approved.</p>}
-              {card.early?.status === "rejected" && (
-                <p className="text-center text-xs text-[var(--att-red)] lg:max-w-[16rem] lg:text-right">Early check-out not approved{card.early.remark ? `: “${card.early.remark}”` : "."}</p>
               )}
             </>
           ) : (
@@ -406,22 +360,47 @@ export function CheckInCard({ card, userId }: { card: TodayCard; userId: string 
               <LogIn size={18} aria-hidden /> {label("Check In")}
             </button>
           )}
-          {locHint && !queued && (
-            <p className={`flex items-start gap-1.5 text-xs lg:max-w-[16rem] lg:text-right ${hintTone}`} data-testid="location-hint">
-              <MapPin size={13} className="mt-px shrink-0" aria-hidden /> {locHint}
-            </p>
-          )}
         </div>
       </div>
-      <p className="rounded-b-2xl border-t border-[var(--att-line)] bg-(--att-bg) px-5 py-3 text-xs text-gray-500 sm:px-6">
-        {onLeave
-          ? "You are on leave today. Cancel the leave on the Leave page if you are working."
-          : card.kind !== "working" && !server
-            ? "Today is not a working day: checking in records extra work, which you can claim as a comp-off."
-            : card.wfhApproved && !server
-              ? "Work from home is approved for today. Allow your location when asked: it is recorded with each check-in and check-out."
-              : `Check in from anywhere. Allow your location when asked: it is recorded, and within ${card.officeRadiusM} m of the office (or on the office Wi-Fi) counts as in office.`}
+      {(onLeave || (card.kind !== "working" && !server)) && (
+        <p className="rounded-b-2xl border-t border-[var(--att-line)] bg-(--att-bg) px-4 py-2.5 text-xs text-gray-500 sm:px-5">
+          {onLeave ? "You are on leave today. Cancel the leave on the Leave page if you are working." : "Today is not a working day: checking in records extra work, which you can claim as a comp-off."}
+        </p>
+      )}
+    </section>
+
+    {needLocation && (
+      <p className="-mt-3 flex items-center gap-1.5 px-1 text-xs text-gray-500" data-testid="location-hint" title={howTo}>
+        <MapPin size={13} className="shrink-0" aria-hidden /> Allow location access for attendance{howTo ? `. ${howTo}` : ""}
       </p>
+    )}
+
+    <section className="att-card p-4 sm:p-5" aria-labelledby="att-today-heading">
+      <h2 id="att-today-heading" className="mb-3 text-base font-bold text-(--att-text)">
+        Today
+      </h2>
+      <dl className="grid grid-cols-2 gap-x-6 gap-y-3 text-sm sm:grid-cols-4">
+        <div>
+          <dt className="text-xs text-gray-500">Time worked</dt>
+          <dd className="font-bold tabular-nums text-(--att-text)">{checkIn ? formatHours(workedMs / 3_600_000) : "—"}</dd>
+        </div>
+        <div>
+          <dt className="text-xs text-gray-500">First check-in</dt>
+          <dd className="font-bold tabular-nums text-(--att-text)">{firstIn ? istClock12(firstIn) : "—"}</dd>
+        </div>
+        <div>
+          <dt className="text-xs text-gray-500">Last check-out</dt>
+          <dd className="font-bold tabular-nums text-(--att-text)">{lastOut ? istClock12(lastOut) : open ? "Still in" : "—"}</dd>
+        </div>
+        <div>
+          <dt className="text-xs text-gray-500">{sessions.length > 1 ? "Sessions" : "Where"}</dt>
+          <dd className="flex flex-wrap items-center gap-1.5 font-bold text-(--att-text)">
+            {sessions.length > 1 && <span className="tabular-nums">{sessions.length}</span>}
+            {server?.place ? <PlaceBadge place={server.place} area={null} distanceM={null} /> : sessions.length > 1 ? null : "—"}
+          </dd>
+        </div>
+      </dl>
+    </section>
       {explain && (
         <Modal title="Allow your location" onClose={() => setExplain(null)}>
           <p className="text-sm text-gray-600">
@@ -450,6 +429,6 @@ export function CheckInCard({ card, userId }: { card: TodayCard; userId: string 
           </div>
         </Modal>
       )}
-    </section>
+    </>
   );
 }
