@@ -1,13 +1,13 @@
 import "server-only";
-import { asc, desc, eq, inArray } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "./db";
 import { campaigns, designTypes, files, folders, holidays, leaves, libraryItems, libraryVersions, profiles, savedViews, settings, socialPosts, tickets, workingSchedule } from "@/db/design-schema";
 import { DesignError, type SessionUser } from "./dal";
 import { getSchedule, getSettings } from "./config";
 import { LANGUAGE_QUESTION } from "./form";
-import { listDesigners, peopleByIds, sendMail } from "./host-adapter";
-import { isSlackWebhook } from "./rules";
+import { listTeamMembers, peopleByIds, sendMail, type TeamRole } from "./host-adapter";
+import { isSlackWebhook, OPEN_STATUSES } from "./rules";
 import { SLACK_EVENTS, type SlackEvent } from "./notify";
 import { removeObjects } from "./storage";
 import { deleteTicketsAndParts } from "./tickets";
@@ -77,17 +77,26 @@ export async function removeHoliday(id: string): Promise<void> {
   await db.delete(holidays).where(eq(holidays.id, id));
 }
 
-export async function listTeam(): Promise<{ id: string; name: string; email: string; dailyHours: number; emailEnabled: boolean; leaves: { id: string; startDate: string; endDate: string; note: string | null }[] }[]> {
-  const people = await listDesigners();
+export async function listTeam(): Promise<{ id: string; name: string; email: string; role: TeamRole; openTickets: number; dailyHours: number; emailEnabled: boolean; leaves: { id: string; startDate: string; endDate: string; note: string | null }[] }[]> {
+  const people = await listTeamMembers();
   const ids = people.map((p) => p.id);
-  const [profs, ls] = await Promise.all([
+  const [profs, ls, open] = await Promise.all([
     ids.length ? db.select().from(profiles).where(inArray(profiles.userId, ids)) : Promise.resolve([]),
     ids.length ? db.select().from(leaves).where(inArray(leaves.userId, ids)).orderBy(asc(leaves.startDate)) : Promise.resolve([]),
+    // Open tickets assigned to each (shown before taking someone off the team).
+    ids.length
+      ? db
+          .select({ id: tickets.assigneeId, n: sql<number>`count(*)::int` })
+          .from(await T())
+          .where(and(inArray(tickets.assigneeId, ids), inArray(tickets.status, OPEN_STATUSES)))
+          .groupBy(tickets.assigneeId)
+      : Promise.resolve([]),
   ]);
   return people.map((p) => {
     const pr = profs.find((x) => x.userId === p.id);
     return {
       ...p,
+      openTickets: open.find((o) => o.id === p.id)?.n ?? 0,
       dailyHours: pr?.dailyCapacityHours ?? 8,
       emailEnabled: pr?.emailEnabled ?? true,
       leaves: ls.filter((l) => l.userId === p.id).map((l) => ({ id: l.id, startDate: l.startDate, endDate: l.endDate, note: l.note })),

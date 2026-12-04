@@ -35,11 +35,8 @@ export default async function RequesterTicketPage({ params }: { params: Promise<
 
   return (
     <div className="flex flex-col gap-5">
-      <Link href="/design/my-requests" className="inline-flex items-center gap-1.5 self-start text-sm font-semibold text-[var(--ds-navy)] hover:underline">
-        <ArrowLeft size={15} /> My requests
-      </Link>
       {r.reticketOf && (
-        <Link href={`/design/tickets/${r.reticketOf.id}`} className="-mt-3 inline-flex items-center gap-1.5 self-start text-sm font-semibold text-[var(--ds-navy)] hover:underline">
+        <Link href={`/design/tickets/${r.reticketOf.id}`} className="inline-flex items-center gap-1.5 self-start text-sm font-semibold text-[var(--ds-navy)] hover:underline">
           <ArrowLeft size={15} aria-hidden /> Back to original ticket {r.reticketOf.number}
         </Link>
       )}

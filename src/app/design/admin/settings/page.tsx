@@ -34,7 +34,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
   } else if (tab === "holidays") {
     body = <HolidaysPanel holidays={await listHolidays()} />;
   } else if (tab === "team") {
-    body = <TeamPanel team={await listTeam()} />;
+    body = <TeamPanel team={await listTeam()} me={u.id} />;
   } else if (tab === "general") {
     const s = await getSettings();
     body = <GeneralPanel settings={{ editWindowHours: s.editWindowHours, maxFreeRevisions: s.maxFreeRevisions, ticketNumberFloor: s.ticketNumberFloor }} />;

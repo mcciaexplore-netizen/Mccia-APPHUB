@@ -1,11 +1,12 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { assertLead, assertSuperAdmin, run, type ActionResult } from "../dal";
+import { DesignError, assertLead, assertSuperAdmin, run, type ActionResult } from "../dal";
+import { TeamError, searchPeopleForTeam, setTeamRole, type TeamRole } from "../host-adapter";
 import { addHoliday, addLeave, deleteAllData, removeHoliday, removeLeave, saveGeneral, saveProfile, saveSchedule, saveSlack, saveType, testEmail, testSlack, typeInput } from "../admin";
 import { checkStorage } from "../storage";
 import type { SlackEvent } from "../notify";
-import type { z } from "zod";
+import { z } from "zod";
 
 /** Settings: design leads for the studio's set-up; the Support Admin for integrations and deleting everything. */
 
@@ -63,4 +64,40 @@ export async function checkStorageAction(): Promise<ActionResult<{ ok: boolean; 
 }
 export async function deleteAllDataAction(confirm: string): Promise<ActionResult<{ tickets: number; files: number }>> {
   return superOnly(() => deleteAllData(confirm), "All past data deleted.");
+}
+
+// ── The design team (Settings → Team): design leads add, change and remove teammates ─────────────────────────────
+
+/** Turns a refused team change into a message the page shows. */
+const team = async (fn: () => Promise<void>) => {
+  try {
+    await fn();
+  } catch (e) {
+    if (e instanceof TeamError) throw new DesignError(e.message);
+    throw e;
+  }
+};
+
+export async function searchTeamCandidatesAction(q: string): Promise<ActionResult<{ id: string; name: string; email: string }[]>> {
+  return run(async () => {
+    await assertLead();
+    return searchPeopleForTeam(String(q ?? ""));
+  });
+}
+
+export async function setTeammateAction(userId: string, role: TeamRole): Promise<ActionResult> {
+  return run(async () => {
+    const u = await assertLead();
+    if (role !== "designer" && role !== "lead") throw new DesignError("Choose Designer or Design lead.");
+    await team(() => setTeamRole(u, z.string().uuid().parse(userId), role));
+    refresh();
+  }, role === "lead" ? "Saved: they are a design lead." : "Saved: they are a designer.");
+}
+
+export async function removeTeammateAction(userId: string): Promise<ActionResult> {
+  return run(async () => {
+    const u = await assertLead();
+    await team(() => setTeamRole(u, z.string().uuid().parse(userId), null));
+    refresh();
+  }, "Removed from the design team.");
 }

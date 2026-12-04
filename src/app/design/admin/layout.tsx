@@ -1,6 +1,7 @@
 import { HubShell } from "@/components/HubShell";
 import { MobileMenu } from "@/components/MobileMenu";
 import { DesignSidebar } from "@/components/design/shell/DesignSidebar";
+import { BackLink } from "@/components/design/shell/BackLink";
 import { requireTeam } from "@/lib/design/dal";
 import { pendingCount } from "@/lib/design/tickets";
 import { noticeUnread } from "@/lib/notice-feed";
@@ -19,7 +20,10 @@ export default async function Layout({ children }: { children: React.ReactNode }
             <DesignSidebar section="admin" roles={user.roles} pending={pending} />
           </MobileMenu>
         </aside>
-        <div className="page-slot min-w-0 flex-1">{children}</div>
+        <div className="page-slot min-w-0 flex-1">
+          <BackLink />
+          {children}
+        </div>
       </div>
     </HubShell>
   );
