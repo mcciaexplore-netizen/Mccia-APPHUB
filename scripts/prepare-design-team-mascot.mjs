@@ -15,7 +15,7 @@ const BG = [237, 239, 253];
 // ── 1. A bigger head: his head (hair, face, beard) is cut out, scaled up about the top of his hair (so he stays clear of the top bar)
 // and put back; the chin comes down a little over his collar. The old head is painted over with what was beside it first, so it never
 // shows through the curls.
-const HEAD_SCALE = 1.25;
+const HEAD_SCALE = 1.2;
 const HEAD = { x0: 750, x1: 936, y0: 4, y1: 188 }; // the box around his head in the artwork
 const ANCHOR = { x: 842, y: 5, toY: 2 }; // the top of his hair, centre (and where it goes)
 const NECK_Y = 168;
