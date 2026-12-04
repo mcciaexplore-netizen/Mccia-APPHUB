@@ -5,7 +5,7 @@ import { listDepartmentNames } from "@/lib/design/host-adapter";
 import { istDate } from "@/lib/design/rules";
 import { PageHeader } from "@/components/design/ui";
 import { RequestForm } from "@/components/design/request/request-form";
-import { DesignerMascot } from "@/components/mascot/DesignerMascot";
+import { DesignTeamIllustration } from "@/components/mascot/DesignTeamIllustration";
 
 /**
  * Request a design: open to every signed-in hub user. The request lands in Pending Review for a design lead. The earliest delivery date is
@@ -16,7 +16,7 @@ export default async function RequestPage() {
   const today = istDate();
   const [types, departments, earliest, holidays] = await Promise.all([listTypes(), listDepartmentNames(), minDelivery(new Date()), getHolidays()]);
   return (
-    // relative: Sourabh Sir (DesignerMascot) is placed within this page's box, so he scrolls with it.
+    // relative: the Design Team's mascot illustration is placed within this page's box, so it scrolls with it.
     <div className="ds-request-page relative">
       <PageHeader title="Request a Design" subtitle="Fill in the details and our design team will get back to you." />
       <RequestForm
@@ -27,8 +27,8 @@ export default async function RequestPage() {
         today={today}
         holidays={[...holidays].filter((d) => d >= today)}
       />
-      {/* Sourabh Sir, on the "What do you need?" card's top edge (NEXT_PUBLIC_DESIGN_MASCOT=off hides him). */}
-      <DesignerMascot />
+      {/* The Design Team's mascot illustration, top right, its bottom on the "What do you need?" card's top edge. */}
+      <DesignTeamIllustration />
     </div>
   );
 }
