@@ -101,6 +101,10 @@ export function DesignTeamIllustration() {
         visibility: place ? "visible" : "hidden",
         pointerEvents: "none",
         zIndex: 10, // under the hub's sticky top bar (z-index 30)
+        // The artwork's backdrop is transparent (scripts/prepare-design-team-mascot.mjs); where its blue wave meets the picture's left and
+        // right edges, fade it out so no straight edge shows. Only the outer strips, clear of the mascot and the objects on the desk.
+        maskImage: "linear-gradient(to right, transparent 0, #000 6%, #000 98%, transparent 100%)",
+        WebkitMaskImage: "linear-gradient(to right, transparent 0, #000 6%, #000 98%, transparent 100%)",
       }}
     >
       <Image
