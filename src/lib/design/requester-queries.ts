@@ -11,6 +11,7 @@ import { closedInfo } from "./detail";
 import { peopleByIds } from "./host-adapter";
 import { isClosedState, type ClosedInfo } from "./closing-rules";
 import { nextReticket } from "./closing";
+import { closingReady } from "./ticket-table";
 
 /**
  * My Requests and the requester's ticket page: the person's own requests, each with the proof waiting for them, the approved design and
@@ -96,6 +97,6 @@ export async function requesterTicket(u: SessionUser, id: string): Promise<Reque
     steps: progress.steps,
     history: progress.history,
     closed: closedInfo(t, r.closeState, t.closedBy ? ((await peopleByIds([t.closedBy])).get(t.closedBy)?.name ?? "The design team") : null),
-    nextReticket: isClosedState(r.closeState) && !r.reticketedAs?.open ? (await nextReticket(t)).number : null,
+    nextReticket: (await closingReady()) && isClosedState(r.closeState) && !r.reticketedAs?.open ? (await nextReticket(t)).number : null,
   };
 }

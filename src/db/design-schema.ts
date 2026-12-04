@@ -52,62 +52,72 @@ export const designTypes = pgTable("design_types", {
   createdAt: createdAt(),
 });
 
+/**
+ * The ticket table's columns, in two groups: those every deployed version uses, and the closing / re-ticketing columns of migration 0059.
+ * The table below has both (for migrations and types); ticketsBase (src/db/design-tickets-base.ts, not seen by drizzle-kit) has only the
+ * first group, so the app still works on a database where 0059 has not been run (src/lib/design/ticket-table.ts chooses).
+ */
+export const ticketBaseColumns = () => ({
+  id: id(),
+  number: text("number").notNull().unique(),
+  title: text("title").notNull(),
+  brief: text("brief").notNull(),
+  // The first design asked for: it decides the turnaround and who is suggested. Every design asked for is in `requirements`.
+  designTypeId: uuid("design_type_id").notNull(),
+  requirements: jsonb("requirements").$type<string[]>().notNull().default([]),
+  // Answers to each design's questions: { [type key]: { [question id]: answer } }.
+  details: jsonb("details").$type<Record<string, Record<string, string | number>>>().notNull().default({}),
+  eventName: text("event_name"),
+  eventDate: date("event_date"),
+  deliveryDate: date("delivery_date"),
+  department: text("department"),
+  referenceLinks: jsonb("reference_links").$type<string[]>().notNull().default([]),
+  // Changes the client asked for outside the app, written down by the team: [{ text, at, by }].
+  clientChanges: jsonb("client_changes").$type<{ text: string; at: string; by: string }[]>().notNull().default([]),
+  tags: jsonb("tags").$type<string[]>().notNull().default([]),
+  priority: priorityEnum("priority").notNull().default("normal"),
+  status: ticketStatusEnum("status").notNull().default("pending_review"),
+  requesterId: uuid("requester_id").notNull(),
+  assigneeId: uuid("assignee_id"),
+  figmaUrl: text("figma_url"),
+  dueAt: timestamp("due_at", { withTimezone: true }),
+  // While waiting on the requester the deadline clock is paused.
+  pausedAt: timestamp("paused_at", { withTimezone: true }),
+  pausedSeconds: integer("paused_seconds").notNull().default(0),
+  isOverdue: boolean("is_overdue").notNull().default(false),
+  deliveredAt: timestamp("delivered_at", { withTimezone: true }),
+  editWindowEndsAt: timestamp("edit_window_ends_at", { withTimezone: true }),
+  isLocked: boolean("is_locked").notNull().default(false),
+  parentId: uuid("parent_id"),
+  versionNumber: integer("version_number").notNull().default(1),
+  reasonForChange: text("reason_for_change"),
+  declineReason: text("decline_reason"),
+  estimateHours: real("estimate_hours"),
+  timeSpentSeconds: integer("time_spent_seconds").notNull().default(0),
+  // Each design asked for (each key in `requirements`) is a deliverable of its own: the designer uploads one proof per deliverable, the
+  // requester approves each, and the ticket is Delivered only when all are approved; the requester then closes it. Tickets made before
+  // this (false) keep the older flow, where one approved proof delivers the whole ticket.
+  perItem: boolean("per_item").notNull().default(false),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+});
+
+const ticketCloseColumns = () => ({
+  // Closing and re-ticketing by a design lead (migration 0059). status_detail is the lead's view of the ticket beside the workflow
+  // `status`: 'reviewed' is set by Mark as reviewed; closing sets it to 'closed' / 'closed_without_review' (and `status` to closed /
+  // closed_without_approval, so everything else treats the ticket as closed). closed_by is a hub user id without a foreign key, as
+  // everywhere in this module. A re-ticket (DF-0008R, DF-0008R2 ...) is a new ticket pointing at the closed one it reopens.
+  statusDetail: text("status_detail").$type<StatusDetail>().default("open"),
+  closedAt: timestamp("closed_at", { withTimezone: true }),
+  closedBy: uuid("closed_by"),
+  closeNote: text("close_note").default(""),
+  parentTicketId: uuid("parent_ticket_id").references((): AnyPgColumn => tickets.id, { onDelete: "set null" }),
+  reticketNumber: integer("reticket_number").default(0),
+});
+
 export const tickets = pgTable(
   "design_tickets",
-  {
-    id: id(),
-    number: text("number").notNull().unique(),
-    title: text("title").notNull(),
-    brief: text("brief").notNull(),
-    // The first design asked for: it decides the turnaround and who is suggested. Every design asked for is in `requirements`.
-    designTypeId: uuid("design_type_id").notNull(),
-    requirements: jsonb("requirements").$type<string[]>().notNull().default([]),
-    // Answers to each design's questions: { [type key]: { [question id]: answer } }.
-    details: jsonb("details").$type<Record<string, Record<string, string | number>>>().notNull().default({}),
-    eventName: text("event_name"),
-    eventDate: date("event_date"),
-    deliveryDate: date("delivery_date"),
-    department: text("department"),
-    referenceLinks: jsonb("reference_links").$type<string[]>().notNull().default([]),
-    // Changes the client asked for outside the app, written down by the team: [{ text, at, by }].
-    clientChanges: jsonb("client_changes").$type<{ text: string; at: string; by: string }[]>().notNull().default([]),
-    tags: jsonb("tags").$type<string[]>().notNull().default([]),
-    priority: priorityEnum("priority").notNull().default("normal"),
-    status: ticketStatusEnum("status").notNull().default("pending_review"),
-    requesterId: uuid("requester_id").notNull(),
-    assigneeId: uuid("assignee_id"),
-    figmaUrl: text("figma_url"),
-    dueAt: timestamp("due_at", { withTimezone: true }),
-    // While waiting on the requester the deadline clock is paused.
-    pausedAt: timestamp("paused_at", { withTimezone: true }),
-    pausedSeconds: integer("paused_seconds").notNull().default(0),
-    isOverdue: boolean("is_overdue").notNull().default(false),
-    deliveredAt: timestamp("delivered_at", { withTimezone: true }),
-    editWindowEndsAt: timestamp("edit_window_ends_at", { withTimezone: true }),
-    isLocked: boolean("is_locked").notNull().default(false),
-    parentId: uuid("parent_id"),
-    versionNumber: integer("version_number").notNull().default(1),
-    reasonForChange: text("reason_for_change"),
-    declineReason: text("decline_reason"),
-    estimateHours: real("estimate_hours"),
-    timeSpentSeconds: integer("time_spent_seconds").notNull().default(0),
-    // Each design asked for (each key in `requirements`) is a deliverable of its own: the designer uploads one proof per deliverable, the
-    // requester approves each, and the ticket is Delivered only when all are approved; the requester then closes it. Tickets made before
-    // this (false) keep the older flow, where one approved proof delivers the whole ticket.
-    perItem: boolean("per_item").notNull().default(false),
-    // Closing and re-ticketing by a design lead (migration 0059). status_detail is the lead's view of the ticket beside the workflow
-    // `status`: 'reviewed' is set by Mark as reviewed; closing sets it to 'closed' / 'closed_without_review' (and `status` to closed /
-    // closed_without_approval, so everything else treats the ticket as closed). closed_by is a hub user id without a foreign key, as
-    // everywhere in this module. A re-ticket (DF-0008R, DF-0008R2 ...) is a new ticket pointing at the closed one it reopens.
-    statusDetail: text("status_detail").$type<StatusDetail>().default("open"),
-    closedAt: timestamp("closed_at", { withTimezone: true }),
-    closedBy: uuid("closed_by"),
-    closeNote: text("close_note").default(""),
-    parentTicketId: uuid("parent_ticket_id").references((): AnyPgColumn => tickets.id, { onDelete: "set null" }),
-    reticketNumber: integer("reticket_number").default(0),
-    createdAt: createdAt(),
-    updatedAt: updatedAt(),
-  },
+  { ...ticketBaseColumns(), ...ticketCloseColumns() },
   (t) => [
     check("design_tickets_status_detail_check", sql`${t.statusDetail} IN ('open', 'in_progress', 'reviewed', 'closed', 'closed_without_review')`),
     index("design_tickets_parent_ticket_idx").on(t.parentTicketId),

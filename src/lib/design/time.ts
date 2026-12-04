@@ -5,6 +5,7 @@ import { tickets, timeEntries } from "@/db/design-schema";
 import { DesignError, type SessionUser } from "./dal";
 import { peopleByIds } from "./host-adapter";
 import { ticketForTeam } from "./tickets";
+import { T } from "./ticket-table";
 
 /**
  * Time on a ticket: a start/stop timer (one running timer per person: starting one stops any other) and hours logged by hand. The
@@ -21,7 +22,7 @@ export async function timeFor(ticketId: string): Promise<TimeDto[]> {
 
 async function recount(ticketId: string) {
   await db
-    .update(tickets)
+    .update(await T())
     .set({ timeSpentSeconds: sql`(select coalesce(sum(seconds), 0)::int from design_time_entries where ticket_id = ${ticketId} and ended_at is not null)` })
     .where(eq(tickets.id, ticketId));
 }

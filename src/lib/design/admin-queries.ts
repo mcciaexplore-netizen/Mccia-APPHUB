@@ -7,6 +7,7 @@ import { peopleNamedLike } from "./host-adapter";
 import { istMoment, addDays } from "./rules";
 import { LIST_TABS, PAGE_SIZE, type ListQuery, type ListTab } from "./ticket-list";
 import { listTickets, toCards, type TicketCard } from "./tickets";
+import { T } from "./ticket-table";
 
 /** The admin section's own reads, on top of tickets.ts and reports.ts. */
 
@@ -14,7 +15,7 @@ import { listTickets, toCards, type TicketCard } from "./tickets";
 export async function pendingItems() {
   const cards = (await listTickets({ statuses: ["pending_review"] })).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   if (!cards.length) return [];
-  const briefs = await db.select({ id: tickets.id, brief: tickets.brief }).from(tickets).where(inArray(tickets.id, cards.map((c) => c.id)));
+  const briefs = await db.select({ id: tickets.id, brief: tickets.brief }).from(await T()).where(inArray(tickets.id, cards.map((c) => c.id)));
   const byId = new Map(briefs.map((b) => [b.id, b.brief]));
   return cards.map((c) => ({ ...c, briefExcerpt: (byId.get(c.id) ?? "").replace(/\s+/g, " ").trim().slice(0, 220) }));
 }
@@ -27,16 +28,16 @@ export type AcceptedItem = TicketCard & { acceptedAt: string };
  */
 export async function acceptedBy(leadId: string): Promise<AcceptedItem[]> {
   const rows = await db
-    .select({ t: tickets, at: auditLogs.createdAt })
+    .select({ t: await T(), at: auditLogs.createdAt })
     .from(auditLogs)
-    .innerJoin(tickets, eq(tickets.id, auditLogs.ticketId))
+    .innerJoin(await T(), eq(tickets.id, auditLogs.ticketId))
     .where(and(eq(auditLogs.action, "Accepted"), eq(auditLogs.userId, leadId)))
     .orderBy(desc(auditLogs.createdAt))
     .limit(200);
   const latest = await Promise.all(
     rows.map(async ({ t }): Promise<Ticket> => {
       if (t.status !== "superseded") return t;
-      const [v] = await db.select().from(tickets).where(ilike(tickets.number, `${t.number.split("-V")[0]}-V%`)).orderBy(desc(tickets.versionNumber)).limit(1);
+      const [v] = await db.select().from(await T()).where(ilike(tickets.number, `${t.number.split("-V")[0]}-V%`)).orderBy(desc(tickets.versionNumber)).limit(1);
       return v ?? t;
     }),
   );
@@ -70,7 +71,7 @@ export async function ticketListPage(u: SessionUser, q: ListQuery): Promise<{ ro
   const tabs = Object.keys(LIST_TABS) as ListTab[];
   const [countRow] = await db
     .select(Object.fromEntries(tabs.map((t) => [t, sql<number>`count(*) filter (where ${tabWhere(t) ?? sql`true`})::int`])) as Record<ListTab, SQL<number>>)
-    .from(tickets)
+    .from(await T())
     .where(and(...where));
   const order = {
     created: tickets.createdAt,
@@ -83,7 +84,7 @@ export async function ticketListPage(u: SessionUser, q: ListQuery): Promise<{ ro
   const own = tabWhere(q.tab);
   const rows = await db
     .select()
-    .from(tickets)
+    .from(await T())
     .where(and(...where, ...(own ? [own] : [])))
     .orderBy(q.dir === "asc" ? sql`${order} asc nulls last` : sql`${order} desc nulls last`, desc(tickets.createdAt))
     .limit(PAGE_SIZE)

@@ -7,6 +7,7 @@ import { capacityData } from "./tickets";
 import { workingDays, workloadGrid, type WorkloadRow } from "./capacity";
 import { getHolidays } from "./config";
 import { addDays, istDate, istMoment, OPEN_STATUSES, STATUS_LABEL, weekdayOf } from "./rules";
+import { T } from "./ticket-table";
 
 /**
  * Numbers for the leads: the team overview's counts, the workload grid, and the reports page (SLA compliance, turnaround by design,
@@ -27,7 +28,7 @@ export async function overview(assigneeId?: string): Promise<Overview> {
       delivered: sql<number>`count(*) filter (where ${tickets.deliveredAt} >= ${istMoment(monday)})::int`,
       pending: sql<number>`count(*) filter (where ${tickets.status} = 'pending_review')::int`,
     })
-    .from(tickets)
+    .from(await T())
     .where(assigneeId ? eq(tickets.assigneeId, assigneeId) : undefined);
   return { open: r.open, overdue: r.overdue, inReview: r.inReview, deliveredThisWeek: r.delivered, pending: r.pending };
 }
@@ -61,8 +62,8 @@ export async function report(from: string, to: string): Promise<Report> {
   const start = istMoment(from);
   const end = istMoment(addDays(to, 1));
   const [created, delivered, types, time] = await Promise.all([
-    db.select().from(tickets).where(and(gte(tickets.createdAt, start), lt(tickets.createdAt, end))),
-    db.select().from(tickets).where(and(gte(tickets.deliveredAt, start), lt(tickets.deliveredAt, end))),
+    db.select().from(await T()).where(and(gte(tickets.createdAt, start), lt(tickets.createdAt, end))),
+    db.select().from(await T()).where(and(gte(tickets.deliveredAt, start), lt(tickets.deliveredAt, end))),
     db.select({ id: designTypes.id, name: designTypes.name }).from(designTypes),
     db
       .select({ userId: timeEntries.userId, seconds: sql<number>`sum(${timeEntries.seconds})::int` })
@@ -142,7 +143,7 @@ export async function report(from: string, to: string): Promise<Report> {
 export async function reportRows(from: string, to: string) {
   const rows = await db
     .select()
-    .from(tickets)
+    .from(await T())
     .where(and(gte(tickets.createdAt, istMoment(from)), lt(tickets.createdAt, istMoment(addDays(to, 1)))))
     .orderBy(tickets.createdAt);
   const [types, people] = await Promise.all([db.select({ id: designTypes.id, name: designTypes.name }).from(designTypes), peopleByIds(rows.flatMap((r) => [r.assigneeId, r.requesterId]))]);
@@ -173,7 +174,7 @@ export async function openByDesigner(): Promise<{ id: string; name: string; open
       open: sql<number>`count(*)::int`,
       overdue: sql<number>`count(*) filter (where ${tickets.dueAt} < now())::int`,
     })
-    .from(tickets)
+    .from(await T())
     .where(and(inArray(tickets.status, OPEN_STATUSES), notInArray(tickets.status, ["pending_review"] as TicketStatus[]), sql`${tickets.assigneeId} is not null`))
     .groupBy(tickets.assigneeId);
   const people = await peopleByIds(rows.map((r) => r.id));

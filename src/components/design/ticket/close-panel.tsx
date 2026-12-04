@@ -36,6 +36,8 @@ export function ClosePanel({ d, lead }: { d: TicketDetail; lead: boolean }) {
   const [reticketing, setReticketing] = useState(false);
 
   const closed = isClosedState(t.closeState);
+  // Before migration 0059 is run: no close / re-ticket controls (the page is as it was).
+  if (!d.closingEnabled) return null;
   const nextNumber = d.nextReticket ?? "";
 
   const run = (what: "close" | "reticket" | "review", body: Record<string, unknown>, then: (r: { id?: string }) => void) =>

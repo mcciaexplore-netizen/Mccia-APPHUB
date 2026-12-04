@@ -11,6 +11,7 @@ import { isSlackWebhook } from "./rules";
 import { SLACK_EVENTS, type SlackEvent } from "./notify";
 import { removeObjects } from "./storage";
 import { deleteTicketsAndParts } from "./tickets";
+import { T } from "./ticket-table";
 
 /** The leads' settings (kinds of design, working week, holidays, leave, team capacity, general) and the Support Admin's integrations. */
 
@@ -152,7 +153,7 @@ export async function testEmail(u: SessionUser): Promise<string> {
  */
 export async function deleteAllData(confirm: string): Promise<{ tickets: number; files: number }> {
   if (confirm.trim() !== "DELETE") throw new DesignError('Type DELETE to confirm.');
-  const all = await db.select({ id: tickets.id }).from(tickets);
+  const all = await db.select({ id: tickets.id }).from(await T());
   for (let i = 0; i < all.length; i += 200) await deleteTicketsAndParts(all.slice(i, i + 200).map((t) => t.id));
   await db.delete(libraryVersions);
   await db.delete(libraryItems);

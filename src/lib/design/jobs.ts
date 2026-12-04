@@ -13,6 +13,7 @@ import * as notice from "./notify";
 import { REVIEW_REMINDER_AFTER_HOURS } from "./rules";
 import { statusAfterDecision } from "./deliverables";
 import { itemStatesOf } from "./deliverables-data";
+import { T } from "./ticket-table";
 
 /**
  * The scheduled jobs. They run from the daily cron (/api/cron/design-tick) and, between those, after any DesignDesk page is served if they
@@ -73,11 +74,11 @@ export async function runJobs(): Promise<Record<string, number>> {
 
   // Each stage on its own: one that cannot even read its list (a database hiccup) is logged and the others still run.
   await stage("edit-window", async () => {
-    const ended = await db.select().from(tickets).where(and(eq(tickets.status, "delivered"), eq(tickets.perItem, false), isNotNull(tickets.editWindowEndsAt), lt(tickets.editWindowEndsAt, now)));
+    const ended = await db.select().from(await T()).where(and(eq(tickets.status, "delivered"), eq(tickets.perItem, false), isNotNull(tickets.editWindowEndsAt), lt(tickets.editWindowEndsAt, now)));
     await each(ended, "edit-window", async (t) => {
       const [approved] = await db.select({ id: approvalRequests.id }).from(approvalRequests).where(and(eq(approvalRequests.ticketId, t.id), eq(approvalRequests.status, "approved"))).limit(1);
       const status = approved ? "closed" : "closed_without_approval";
-      const [done] = await db.update(tickets).set({ status, isLocked: true, updatedAt: now }).where(and(eq(tickets.id, t.id), eq(tickets.status, "delivered"))).returning({ id: tickets.id });
+      const [done] = await db.update(await T()).set({ status, isLocked: true, updatedAt: now }).where(and(eq(tickets.id, t.id), eq(tickets.status, "delivered"))).returning({ id: tickets.id });
       if (!done) return;
       counts.closed++;
       await audit(t.id, null, "Auto-closed", { status, reason: "Edit window ended" }, "System");
@@ -85,11 +86,11 @@ export async function runJobs(): Promise<Record<string, number>> {
   });
 
   await stage("sla", async () => {
-    const open = await db.select().from(tickets).where(and(inArray(tickets.status, OPEN), isNotNull(tickets.dueAt), lt(tickets.dueAt, new Date(+now + 6 * 3_600_000))));
+    const open = await db.select().from(await T()).where(and(inArray(tickets.status, OPEN), isNotNull(tickets.dueAt), lt(tickets.dueAt, new Date(+now + 6 * 3_600_000))));
     await each(open, "sla", async (t) => {
       if (+t.dueAt! <= +now) {
         if (t.isOverdue) return;
-        const [flagged] = await db.update(tickets).set({ isOverdue: true }).where(and(eq(tickets.id, t.id), eq(tickets.isOverdue, false))).returning({ id: tickets.id });
+        const [flagged] = await db.update(await T()).set({ isOverdue: true }).where(and(eq(tickets.id, t.id), eq(tickets.isOverdue, false))).returning({ id: tickets.id });
         if (!flagged) return;
         counts.overdue++;
         await notice.overdue(t);
@@ -103,9 +104,9 @@ export async function runJobs(): Promise<Record<string, number>> {
 
   await stage("review", async () => {
     const pending = await db
-      .select({ r: approvalRequests, t: tickets })
+      .select({ r: approvalRequests, t: await T() })
       .from(approvalRequests)
-      .innerJoin(tickets, eq(tickets.id, approvalRequests.ticketId))
+      .innerJoin(await T(), eq(tickets.id, approvalRequests.ticketId))
       .where(and(eq(approvalRequests.status, "pending"), eq(tickets.status, "in_review"), eq(tickets.isLocked, false)));
     await each(pending, "review", async ({ r, t }) => {
       if (+r.expiresAt <= +now) {
@@ -113,12 +114,12 @@ export async function runJobs(): Promise<Record<string, number>> {
         if (!settled) return;
         if (t.perItem) {
           const next = statusAfterDecision(await itemStatesOf(t));
-          if (next !== t.status) await db.update(tickets).set({ status: next, updatedAt: now }).where(and(eq(tickets.id, t.id), eq(tickets.status, t.status)));
+          if (next !== t.status) await db.update(await T()).set({ status: next, updatedAt: now }).where(and(eq(tickets.id, t.id), eq(tickets.status, t.status)));
           await audit(t.id, null, "Review expired", { reason: "No reply to the review within 2 days" }, "System");
           counts.expired++;
           return;
         }
-        await db.update(tickets).set({ status: "closed_without_approval", isLocked: true, updatedAt: now }).where(eq(tickets.id, t.id));
+        await db.update(await T()).set({ status: "closed_without_approval", isLocked: true, updatedAt: now }).where(eq(tickets.id, t.id));
         await audit(t.id, null, "Auto-closed", { status: "Closed without approval", reason: "No reply to the review within 2 days" }, "System");
         await notice.autoClosed(t, "The requester did not reply to the review within 2 days.");
         counts.expired++;

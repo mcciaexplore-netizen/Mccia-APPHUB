@@ -33,6 +33,7 @@ import { remainingHours, suggestAssignee, workingDays, HORIZON_DAYS, type CapDes
 import { ACTIVE_STATUSES, FINISHED_STATUSES, PRIORITIES, formatTicketNumber, istDate, STATUS_LABEL } from "./rules";
 import { deliveryDueAt, FORM_GRACE_HOURS, priorityFor } from "./sla";
 import { awaitingRequirements, closeState, isClosedState, type CloseState } from "./closing-rules";
+import { T, closingReady } from "./ticket-table";
 
 /**
  * Tickets: making them from the request form, who may see and change them, the Pending Review decisions, moving them along, and the small
@@ -108,7 +109,7 @@ export async function listTickets(f: TicketFilter = {}): Promise<TicketCard[]> {
   }
   const rows = await db
     .select()
-    .from(tickets)
+    .from(await T())
     .where(where.length ? and(...where) : undefined)
     .orderBy(sql`${tickets.dueAt} asc nulls last`, desc(tickets.createdAt))
     .limit(f.limit ?? 1000);
@@ -122,7 +123,7 @@ export async function toCards(rows: Ticket[]): Promise<TicketCard[]> {
     typeNames(),
     deliverablesFor(rows),
     reticketsOf(rows.map((r) => r.id)),
-    parentIds.length ? db.select({ id: tickets.id, number: tickets.number }).from(tickets).where(inArray(tickets.id, parentIds)) : Promise.resolve([]),
+    parentIds.length ? db.select({ id: tickets.id, number: tickets.number }).from(await T()).where(inArray(tickets.id, parentIds)) : Promise.resolve([]),
   ]);
   const parentNumber = new Map(parents.map((p) => [p.id, p.number]));
   return rows.map((r) => ({
@@ -158,10 +159,10 @@ export async function toCards(rows: Ticket[]): Promise<TicketCard[]> {
 
 /** The re-tickets of these tickets: { parent id → its newest re-ticket }. */
 export async function reticketsOf(ids: string[]): Promise<Map<string, { id: string; number: string; open: boolean }>> {
-  if (!ids.length) return new Map();
+  if (!ids.length || !(await closingReady())) return new Map();
   const rows = await db
     .select({ id: tickets.id, number: tickets.number, parent: tickets.parentTicketId, n: tickets.reticketNumber, status: tickets.status, detail: tickets.statusDetail })
-    .from(tickets)
+    .from(await T())
     .where(inArray(tickets.parentTicketId, ids));
   const out = new Map<string, { id: string; number: string; open: boolean; n: number }>();
   for (const r of rows)
@@ -172,7 +173,7 @@ export async function reticketsOf(ids: string[]): Promise<Map<string, { id: stri
 
 export async function getTicket(id: string): Promise<Ticket | null> {
   if (!/^[0-9a-f-]{36}$/i.test(id)) return null;
-  const [t] = await db.select().from(tickets).where(eq(tickets.id, id)).limit(1);
+  const [t] = await db.select().from(await T()).where(eq(tickets.id, id)).limit(1);
   return t ?? null;
 }
 
@@ -218,7 +219,7 @@ export async function createRequest(u: SessionUser, input: RequestInput): Promis
     const number = formatTicketNumber(await nextTicketSeq());
     const first = types.get(r.requirements[0])!;
     const [t] = await db
-      .insert(tickets)
+      .insert(await T())
       .values({
         number,
         title: ticketTitle(r, names),
@@ -262,7 +263,7 @@ export async function capacityData(): Promise<{ designers: CapDesigner[]; open: 
   const [profs, leaveRows, openRows, types, hols] = await Promise.all([
     ids.length ? db.select().from(profiles).where(inArray(profiles.userId, ids)) : Promise.resolve([]),
     ids.length ? db.select().from(leaves).where(inArray(leaves.userId, ids)) : Promise.resolve([]),
-    db.select().from(tickets).where(inArray(tickets.status, [...ACTIVE_STATUSES, "waiting_on_requester", "in_review"] as TicketStatus[])),
+    db.select().from(await T()).where(inArray(tickets.status, [...ACTIVE_STATUSES, "waiting_on_requester", "in_review"] as TicketStatus[])),
     db.select({ id: designTypes.id, effort: designTypes.effortHours }).from(designTypes),
     getHolidays(),
   ]);
@@ -324,7 +325,7 @@ export async function acceptRequest(u: SessionUser, id: string, assigneeId: stri
   if (who && assigneeId !== "auto" && !(await isAssignable(who))) throw new DesignError("Choose someone on the design team.");
   if (assigneeId === "auto" && !who) who = null;
   const [done] = await db
-    .update(tickets)
+    .update(await T())
     .set({ status: who ? "assigned" : "new", assigneeId: who, updatedAt: new Date() })
     .where(and(eq(tickets.id, id), eq(tickets.status, "pending_review")))
     .returning();
@@ -338,7 +339,7 @@ export async function declineRequest(u: SessionUser, id: string, reason: string)
   const why = reason.trim();
   if (!why) throw new DesignError("Say why the request is declined: the requester is told.");
   const [done] = await db
-    .update(tickets)
+    .update(await T())
     .set({ status: "declined", declineReason: why.slice(0, 500), updatedAt: new Date() })
     .where(and(eq(tickets.id, id), eq(tickets.status, "pending_review")))
     .returning();
@@ -451,7 +452,7 @@ export async function updateTicket(u: SessionUser, id: string, p: TicketPatch): 
     changes.tags = { from: t.tags, to: tags };
   }
   if (!Object.keys(changes).length) return t;
-  const [done] = await db.update(tickets).set({ ...patch, updatedAt: new Date() }).where(eq(tickets.id, id)).returning();
+  const [done] = await db.update(await T()).set({ ...patch, updatedAt: new Date() }).where(eq(tickets.id, id)).returning();
   await audit(id, u.id, "Updated", changes);
   if (patch.assigneeId && patch.assigneeId !== t.assigneeId) await notice.assigned(done, u.name);
   return done;
@@ -500,7 +501,7 @@ export async function addClientChange(u: SessionUser, ticketId: string, text: st
   const v = text.trim().slice(0, 2000);
   if (!v) throw new DesignError("Write what the requester wants changed.");
   const entry = { text: v, at: new Date().toISOString(), by: u.name };
-  await db.update(tickets).set({ clientChanges: sql`${tickets.clientChanges} || ${JSON.stringify([entry])}::jsonb`, updatedAt: new Date() }).where(eq(tickets.id, ticketId));
+  await db.update(await T()).set({ clientChanges: sql`${tickets.clientChanges} || ${JSON.stringify([entry])}::jsonb`, updatedAt: new Date() }).where(eq(tickets.id, ticketId));
   await audit(ticketId, u.id, "Client changes added", { text: v });
   if (t.assigneeId && t.assigneeId !== u.id) await notice.assigned({ ...t, title: `New changes from the requester: ${v.slice(0, 120)}` }, u.name);
 }
@@ -543,8 +544,8 @@ export async function deleteTicketsAndParts(ids: string[]): Promise<void> {
   await db.delete(timeEntries).where(inArray(timeEntries.ticketId, ids));
   await db.delete(auditLogs).where(inArray(auditLogs.ticketId, ids));
   await db.update(libraryItems).set({ ticketId: null }).where(inArray(libraryItems.ticketId, ids));
-  await db.update(tickets).set({ parentId: null }).where(inArray(tickets.parentId, ids));
-  await db.delete(tickets).where(inArray(tickets.id, ids));
+  await db.update(await T()).set({ parentId: null }).where(inArray(tickets.parentId, ids));
+  await db.delete(await T()).where(inArray(tickets.id, ids));
   const candidates = [...proofs.map((p) => p.fileId), ...atts.map((a) => a.fileId), ...cdrs.map((c) => c.fileId).filter((x): x is string => !!x)];
   if (candidates.length) {
     const still = new Set((await db.select({ fileId: attachments.fileId }).from(attachments).where(inArray(attachments.fileId, candidates))).map((r) => r.fileId));
@@ -562,7 +563,7 @@ export async function deleteTicket(u: SessionUser, id: string): Promise<void> {
 // ── Small lists ──────────────────────────────────────────────────────────────
 
 export async function pendingCount(): Promise<number> {
-  const [r] = await db.select({ n: sql<number>`count(*)::int` }).from(tickets).where(eq(tickets.status, "pending_review"));
+  const [r] = await db.select({ n: sql<number>`count(*)::int` }).from(await T()).where(eq(tickets.status, "pending_review"));
   return r?.n ?? 0;
 }
 
@@ -571,7 +572,7 @@ export async function versionChain(t: Ticket): Promise<{ id: string; number: str
   const base = t.number.split("-V")[0];
   return db
     .select({ id: tickets.id, number: tickets.number, status: tickets.status, versionNumber: tickets.versionNumber })
-    .from(tickets)
+    .from(await T())
     .where(or(eq(tickets.number, base), ilike(tickets.number, `${base}-V%`)))
     .orderBy(asc(tickets.versionNumber));
 }

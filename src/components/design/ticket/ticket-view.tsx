@@ -106,7 +106,7 @@ export function TicketView({ d, viewer }: { d: TicketDetail; viewer: Viewer }) {
         </div>
 
         <ClosePanel d={d} lead={viewer.lead} />
-        {locked && !isClosedState(t.closeState) && (
+        {locked && !(d.closingEnabled && isClosedState(t.closeState)) && (
           <p className="mt-3 flex items-center gap-2 rounded-lg bg-[var(--ds-grey-tint)] px-3 py-2 text-sm text-ink">
             <Lock size={15} /> This version is closed{t.status === "superseded" ? ": the requester asked for changes, which are on the newest version" : ""}. It can no longer be changed.
           </p>

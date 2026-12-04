@@ -14,6 +14,7 @@ import * as notice from "./notify";
 import { getTicket, statusSideEffects, ticketForRequester, ticketForTeam } from "./tickets";
 import { changeCutoff, REVIEW_FILE_GRACE_DAYS, REVIEW_TTL_HOURS, revisionTags, versionNumber, baseNumber, LAST_MINUTE_TAG, TEAM_CHANGES_ACTION, TEAM_SUFFIX } from "./rules";
 import { hashToken, newReviewToken } from "./tokens";
+import { T } from "./ticket-table";
 
 /**
  * Proofs and reviews. A designer uploads a proof (V1, V2 ...) and sends it for review: the requester is emailed a link that works for two
@@ -90,7 +91,7 @@ async function openReview(u: SessionUser, t: Ticket, proof: { id: string; versio
     .insert(approvalRequests)
     .values({ ticketId: t.id, proofVersionId: proof.id, tokenHash: hashToken(token), expiresAt: new Date(Date.now() + REVIEW_TTL_HOURS * 3_600_000), createdBy: u.id })
     .returning({ id: approvalRequests.id });
-  if (t.status !== "in_review" && t.status !== "delivered") await db.update(tickets).set({ status: "in_review", updatedAt: new Date() }).where(eq(tickets.id, t.id));
+  if (t.status !== "in_review" && t.status !== "delivered") await db.update(await T()).set({ status: "in_review", updatedAt: new Date() }).where(eq(tickets.id, t.id));
   const link = notice.reviewUrl(token);
   const item = proof.itemKey ? ((await typeNames()).get(proof.itemKey) ?? proof.itemKey) : null;
   await audit(t.id, u.id, "Sent for review", { proof_version: proof.version, ...(item ? { item } : {}) });
@@ -183,7 +184,7 @@ export async function requestChanges(u: SessionUser, proofId: string, comment: s
     const next: TicketStatus = t.perItem ? statusAfterDecision(await itemStatesOf(t)) : "in_progress";
     const patch: Partial<Ticket> = { updatedAt: now };
     if (next !== t.status) Object.assign(patch, await statusSideEffects(t, next), { status: next });
-    await db.update(tickets).set(patch).where(eq(tickets.id, t.id));
+    await db.update(await T()).set(patch).where(eq(tickets.id, t.id));
 
     const item = itemKey ? ((await typeNames()).get(itemKey) ?? itemKey) : null;
     await audit(t.id, u.id, TEAM_CHANGES_ACTION, {
@@ -221,7 +222,7 @@ async function openNextVersion(parent: Ticket, reason: string): Promise<Ticket> 
   const [type] = await db.select({ sla: designTypes.slaHours }).from(designTypes).where(eq(designTypes.id, parent.designTypeId)).limit(1);
   const dueAt = await workingDeadline(type?.sla ?? 24, parent.priority);
   const [child] = await db
-    .insert(tickets)
+    .insert(await T())
     .values({
       number: versionNumber(baseNumber(parent.number), version),
       title: parent.title,
@@ -251,7 +252,7 @@ async function openNextVersion(parent: Ticket, reason: string): Promise<Ticket> 
   // The requester's original files travel with the request (the same stored file, no copy).
   const atts = await db.select().from(attachments).where(eq(attachments.ticketId, parent.id));
   if (atts.length) await db.insert(attachments).values(atts.map((a) => ({ ticketId: child.id, fileId: a.fileId, uploadedBy: a.uploadedBy })));
-  await db.update(tickets).set({ status: "superseded", isLocked: true, editWindowEndsAt: null, updatedAt: new Date() }).where(eq(tickets.id, parent.id));
+  await db.update(await T()).set({ status: "superseded", isLocked: true, editWindowEndsAt: null, updatedAt: new Date() }).where(eq(tickets.id, parent.id));
   await audit(parent.id, null, "Superseded", { new_version: child.number, reason }, "System");
   await audit(child.id, null, "Created", { revision_of: parent.number, reason }, "System");
   if (tags.includes(LAST_MINUTE_TAG)) await notice.lastMinute(child);
@@ -293,7 +294,7 @@ async function applyDecision(reqId: string, body: Decision, by: { name: string; 
     const [type] = await db.select({ w: designTypes.editWindowHours }).from(designTypes).where(eq(designTypes.id, t.designTypeId)).limit(1);
     const now = new Date();
     await db
-      .update(tickets)
+      .update(await T())
       .set({ status: "delivered", deliveredAt: t.deliveredAt ?? now, editWindowEndsAt: t.editWindowEndsAt ?? new Date(+now + (type?.w ?? s.editWindowHours) * 3_600_000), updatedAt: now })
       .where(eq(tickets.id, t.id));
   } else child = await openNextVersion(t, comment);
@@ -334,7 +335,7 @@ async function decideItem(
     if (added.length) patch.tags = [...t.tags, ...added];
     patch.clientChanges = [...t.clientChanges, { text: `${item}: ${comment}`, at: now.toISOString(), by: by.name }];
   }
-  const [done] = await db.update(tickets).set(patch).where(eq(tickets.id, t.id)).returning();
+  const [done] = await db.update(await T()).set(patch).where(eq(tickets.id, t.id)).returning();
   await audit(t.id, by.userId, status === "approved" ? "Requester approved" : "Requester asked for changes", { item, proof_version: proof?.version ?? null, comment: comment || null }, `${by.name} (${by.via})`);
   if (next === "delivered" && t.status !== "delivered") await audit(t.id, null, "All designs approved", { items: states.size }, "System");
   await notice.decided(done ?? t, status === "approved", by.name, null, item);
@@ -349,7 +350,7 @@ export async function closeAsRequester(u: SessionUser, ticketId: string): Promis
   const states = await itemStatesOf(t);
   if (t.status !== "delivered" || ![...states.values()].every((s) => s === "approved")) throw new DesignError("Every design must be approved before you can close the request.");
   const [done] = await db
-    .update(tickets)
+    .update(await T())
     .set({ status: "closed", isLocked: true, editWindowEndsAt: null, updatedAt: new Date() })
     .where(and(eq(tickets.id, t.id), eq(tickets.status, "delivered")))
     .returning({ id: tickets.id });
@@ -362,7 +363,7 @@ export async function reviewByToken(token: string) {
   if (!/^[A-Za-z0-9_-]{20,100}$/.test(token)) return null;
   const [req] = await db.select().from(approvalRequests).where(eq(approvalRequests.tokenHash, hashToken(token))).limit(1);
   if (!req) return null;
-  const [t] = await db.select().from(tickets).where(eq(tickets.id, req.ticketId)).limit(1);
+  const [t] = await db.select().from(await T()).where(eq(tickets.id, req.ticketId)).limit(1);
   const [proof] = await db.select().from(proofVersions).where(eq(proofVersions.id, req.proofVersionId)).limit(1);
   if (!t || !proof) return null;
   const f = (await filesByIds([proof.fileId])).get(proof.fileId) ?? null;

@@ -4,6 +4,7 @@ import { db } from "./db";
 import { auditLogs, tickets, type Ticket, type TicketStatus } from "@/db/design-schema";
 import { STATUS_LABEL, STEPS, TEAM_CHANGES_ACTION, stepOf } from "./rules";
 import { numberFromTrackingToken } from "./tokens";
+import { T } from "./ticket-table";
 
 /**
  * What a tracking link (/track/<token>) shows, without signing in: the request's title, its five steps with when each was reached, the
@@ -78,7 +79,7 @@ export async function progressOf(t: Ticket): Promise<{ currentStep: number; step
 export async function trackingByToken(token: string): Promise<Tracking | null> {
   const number = numberFromTrackingToken(token);
   if (!number) return null;
-  const [t] = await db.select().from(tickets).where(eq(tickets.number, number)).limit(1);
+  const [t] = await db.select().from(await T()).where(eq(tickets.number, number)).limit(1);
   if (!t) return null;
   const { currentStep: current, steps, history } = await progressOf(t);
 
@@ -87,7 +88,7 @@ export async function trackingByToken(token: string): Promise<Tracking | null> {
     const base = t.number.split("-V")[0];
     const versions = await db
       .select({ number: tickets.number, v: tickets.versionNumber })
-      .from(tickets)
+      .from(await T())
       .where(and(or(eq(tickets.number, base), ilike(tickets.number, `${base}-V%`))));
     newerVersion = versions.filter((x) => x.v > t.versionNumber).sort((a, b) => b.v - a.v)[0]?.number ?? null;
   }

@@ -17,6 +17,7 @@ import { isPostImage } from "./campaigns";
 import { changeCutoff, TEAM_CHANGES_ACTION } from "./rules";
 import { isClosedState, type CloseState, type ClosedInfo } from "./closing-rules";
 import { nextReticket } from "./closing";
+import { T, closingReady } from "./ticket-table";
 
 /** Everything the ticket page shows, in one load. */
 
@@ -60,6 +61,8 @@ export type TicketDetail = {
   closed: ClosedInfo | null;
   /** The number a re-ticket of this closed ticket would get (DF-0008R ...); null when it is not closed. */
   nextReticket: string | null;
+  /** Closing and re-ticketing are on (migration 0059 has been run); off, the page shows no close / re-ticket controls. */
+  closingEnabled: boolean;
 };
 
 export async function ticketDetail(u: SessionUser, id: string): Promise<TicketDetail> {
@@ -86,6 +89,7 @@ export async function ticketDetail(u: SessionUser, id: string): Promise<TicketDe
   const names = await typeNames();
   for (const [k, n] of names) if (!allTypes.has(k)) allTypes.set(k, { key: k, name: n, questions: [], id: "", slaHours: 0, effortHours: 0 });
   const cut = changeCutoff(t);
+  const closing = await closingReady();
   return {
     card,
     brief: t.brief,
@@ -122,7 +126,8 @@ export async function ticketDetail(u: SessionUser, id: string): Promise<TicketDe
     assignable: assignable.map((p) => ({ id: p.id, name: p.name })),
     inPastDesigns: kept,
     closed: closedInfo(t, card.closeState, t.closedBy ? (people.get(t.closedBy)?.name ?? "Former team member") : null),
-    nextReticket: isClosedState(card.closeState) ? (await nextReticket(t)).number : null,
+    nextReticket: closing && isClosedState(card.closeState) ? (await nextReticket(t)).number : null,
+    closingEnabled: closing,
   };
 }
 
@@ -181,7 +186,7 @@ export async function activity(mine: string | null, limit = 30): Promise<Activit
   const rows = await db
     .select({ a: auditLogs, number: tickets.number, title: tickets.title, assigneeId: tickets.assigneeId })
     .from(auditLogs)
-    .innerJoin(tickets, eq(tickets.id, auditLogs.ticketId))
+    .innerJoin(await T(), eq(tickets.id, auditLogs.ticketId))
     .where(and(inArray(auditLogs.action, FEED_ACTIONS), mine ? eq(tickets.assigneeId, mine) : undefined))
     .orderBy(desc(auditLogs.createdAt))
     .limit(limit);
@@ -226,7 +231,7 @@ export async function deleteView(u: SessionUser, id: string): Promise<void> {
 export async function canOpenFile(u: SessionUser, fileId: string): Promise<boolean> {
   const viaTicket = async (ticketIds: string[], requesterToo: boolean) => {
     if (!ticketIds.length) return false;
-    const ts = await db.select().from(tickets).where(inArray(tickets.id, ticketIds));
+    const ts = await db.select().from(await T()).where(inArray(tickets.id, ticketIds));
     return ts.some((t: Ticket) => canWork(u, t) || (requesterToo && t.requesterId === u.id));
   };
   const [att, proof, cdr] = await Promise.all([
