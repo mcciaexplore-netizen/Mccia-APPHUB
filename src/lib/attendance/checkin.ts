@@ -1,7 +1,7 @@
 import "server-only";
 import { and, desc, eq, isNull, ne, sql } from "drizzle-orm";
 import { db } from "./db";
-import { attendance, earlyDepartures, type AttendanceRow } from "@/db/attendance-schema";
+import { attendance, attSessions, earlyDepartures, type AttendanceRow } from "@/db/attendance-schema";
 import { AttError } from "./dal";
 import { getSettings, profileOf, type ShiftRules } from "./config";
 import { loadDays, recordOf, viewOf } from "./days";
@@ -10,6 +10,7 @@ import { areaAt } from "./area";
 import { approverName } from "./people";
 import { dayKind, type DayKind } from "./calendar";
 import { istDay, istMinutes } from "./time";
+import { ensureSessions, sessionsOf, sessionsReady, sessionTotals } from "./sessions";
 
 /**
  * Checking in and out (rules in checkin-rules.ts). The unique (user, day) index makes a second check-in impossible even when two taps race;
@@ -43,6 +44,13 @@ export type TodayCard = {
   officeRadiusM: number;
   /** When this was worked out (ms): the card's clock starts here, so the page renders the same on the server and in the browser. */
   serverNow: number;
+  /** Several check-ins a day are possible (migration 0060 has been run): after a check-out, "Check In again". */
+  multi: boolean;
+  /** Today's sessions (check-in → check-out, the last one open while checked in); one entry for a day with a single session. */
+  sessions: { in: string; out: string | null }[];
+  /** Time worked in finished sessions (ms), and when the open session began (null when checked out): the card's clock adds the two. */
+  closedWorkedMs: number;
+  openSince: string | null;
 };
 
 async function todayFacts(userId: string) {
@@ -87,7 +95,18 @@ export async function todayCard(userId: string): Promise<TodayCard> {
   const f = await todayFacts(userId);
   const [early, approver, settings] = await Promise.all([earlyToday(userId, f.today), approverName(userId), getSettings()]);
   const s = f.profile.shift;
+  const multi = await sessionsReady();
+  const r = f.record;
+  // The day's sessions: from att_sessions once it exists (a day from before it is its single check-in → check-out).
+  // Read only (a page load never writes): a day with no session rows yet is its own single session.
+  const stored = multi && r?.checkInTime ? await sessionsOf(r.id) : [];
+  const rows = stored.length ? stored : r?.checkInTime ? [{ checkInTime: r.checkInTime, checkOutTime: r.checkOutTime }] : [];
+  const totals = sessionTotals(rows);
   return {
+    multi,
+    sessions: rows.map((x) => ({ in: x.checkInTime.toISOString(), out: x.checkOutTime?.toISOString() ?? null })),
+    closedWorkedMs: totals.closedMs,
+    openSince: totals.openSince?.toISOString() ?? null,
     today: f.today,
     kind: f.view.kind,
     holidayName: f.view.holidayName ?? null,
@@ -117,6 +136,11 @@ export async function checkIn(userId: string, input: { ip: string | null; positi
   const [f, settings] = await Promise.all([todayFacts(userId), getSettings()]);
   const position = cleanPosition(input.position);
   const kind = dayKind(f.today, f.data.cal);
+  const multi = await sessionsReady();
+  const day = f.record;
+  // Checked in and not out: one session at a time. Checked out today: again, once several sessions a day are on (else one a day).
+  if (day?.checkInTime && !day.checkOutTime) throw new AttError("You are already checked in. Check out first.");
+  if (day?.checkInTime && day.checkOutTime && multi) return checkInAgain(day, f, input.ip, position, settings, kind);
   const d = decideCheckIn({ alreadyCheckedIn: !!f.record?.checkInTime, leaveToday: f.view.leave?.half ?? null, kind, wfhApproved: f.view.wfh, ip: input.ip, position, settings });
   if (!d.ok) throw new AttError(d.error);
   const now = new Date();
@@ -147,7 +171,14 @@ export async function checkIn(userId: string, input: { ip: string | null; positi
     })
     .onConflictDoNothing()
     .returning({ id: attendance.id });
-  if (!inserted.length) throw new AttError("You have already checked in today. There is one check-in and one check-out per day.");
+  if (!inserted.length) throw new AttError(multi ? "You are already checked in. Check out first." : "You have already checked in today. There is one check-in and one check-out per day.");
+  if (multi) {
+    // The day's first session.
+    await db
+      .insert(attSessions)
+      .values({ attendanceId: inserted[0].id, userId, date: f.today, checkInTime: now, inMethod: d.method, inPlace: d.place, inLat: position?.lat ?? null, inLng: position?.lng ?? null, inIp: input.ip, inAccuracyM: position?.accuracy ?? null, inDistanceM: d.distanceM, inArea: area })
+      .onConflictDoNothing();
+  }
   return { message: `Checked in ${where(d)}${d.isWfh ? " (WFH)" : ""}${late ? " (late)" : ""}${d.isExtraWork ? ", as extra work" : ""}.${accuracyNote(position)}` };
 }
 
@@ -160,8 +191,19 @@ export async function checkOut(userId: string, input: { ip: string | null; posit
   const now = new Date();
   // No minimum hours: check-out is taken whenever it is made (a short day is marked early out / half day by computeDay).
   const area = d.place === "remote" && position ? await areaAt(position.lat, position.lng) : null;
+  // The day's hours: every session's, this one ending now (several sessions a day), else check-in to now.
+  let workedMs = +now - +r.checkInTime;
+  if (await sessionsReady()) {
+    await ensureSessions(r);
+    await db
+      .update(attSessions)
+      .set({ checkOutTime: now, outMethod: d.method, outPlace: d.place, outLat: position?.lat ?? null, outLng: position?.lng ?? null, outIp: input.ip, outAccuracyM: position?.accuracy ?? null, outDistanceM: d.distanceM, outArea: area })
+      .where(and(eq(attSessions.attendanceId, r.id), isNull(attSessions.checkOutTime)));
+    const rows = await db.select({ checkInTime: attSessions.checkInTime, checkOutTime: attSessions.checkOutTime }).from(attSessions).where(eq(attSessions.attendanceId, r.id));
+    workedMs = sessionTotals(rows).closedMs;
+  }
   const fig = computeDay({
-    workedMs: +now - +r.checkInTime,
+    workedMs,
     checkInMin: istMinutes(r.checkInTime),
     checkOutMin: istMinutes(now),
     shift: f.profile.shift,
@@ -194,4 +236,33 @@ export async function checkOut(userId: string, input: { ip: string | null; posit
     .returning({ id: attendance.id });
   if (!done.length) throw new AttError("You have already checked out today.");
   return { message: `Checked out ${where(d)}. ${fig.hoursWorked} hours today${fig.isEarlyOut ? " (early out)" : ""}.${accuracyNote(position)}` };
+}
+
+/**
+ * Checking in again after a check-out the same day (several sessions a day): the day reopens (its check-out is cleared until the next one)
+ * and a new session starts. Only one request can reopen a day (it must still be checked out), so two taps cannot start two sessions. Late
+ * stays as the first check-in made it; the day's figures are worked out again at the next check-out.
+ */
+async function checkInAgain(day: AttendanceRow, f: Awaited<ReturnType<typeof todayFacts>>, ip: string | null, position: Position | null, settings: Awaited<ReturnType<typeof getSettings>>, kind: DayKind) {
+  const d = decideCheckIn({ alreadyCheckedIn: false, leaveToday: f.view.leave?.half ?? null, kind, wfhApproved: f.view.wfh, ip, position, settings });
+  if (!d.ok) throw new AttError(d.error);
+  const now = new Date();
+  const reopened = await db
+    .update(attendance)
+    .set({ checkOutTime: null, updatedAt: sql`now()` })
+    .where(and(eq(attendance.id, day.id), sql`${attendance.checkOutTime} is not null`))
+    .returning({ id: attendance.id });
+  if (!reopened.length) throw new AttError("You are already checked in. Check out first.");
+  // Only the request that reopened the day gets here: a day from before att_sessions gets its first session (as it was) once.
+  await ensureSessions(day);
+  const area = d.place === "remote" && position ? await areaAt(position.lat, position.lng) : null;
+  try {
+    await db.insert(attSessions).values({
+      attendanceId: day.id, userId: day.userId, date: day.date, checkInTime: now,
+      inMethod: d.method, inPlace: d.place, inLat: position?.lat ?? null, inLng: position?.lng ?? null, inIp: ip, inAccuracyM: position?.accuracy ?? null, inDistanceM: d.distanceM, inArea: area,
+    });
+  } catch {
+    throw new AttError("You are already checked in. Check out first.");
+  }
+  return { message: `Checked in again ${where(d)}.${accuracyNote(position)}` };
 }
